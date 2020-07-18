@@ -1366,4 +1366,9 @@ config TOUCHSCREEN_ZINITIX
 	  To compile this driver as a module, choose M here: the
 	  module will be called zinitix.
 
+
+source "drivers/input/touchscreen/nt36xxx_spi_c3j/Kconfig"
+
+source "drivers/input/touchscreen/ft8719_spi_c3j/Kconfig"
+
 endif
