@@ -1140,6 +1140,12 @@ config CGROUP_CPUACCT
 	  Provides a simple controller for monitoring the
 	  total CPU consumed by the tasks in a cgroup.
 
+config SCHED_TUNE_DUMMY
+	bool "Create dummy SCHEDTUNE nodes"
+	depends on SMP && CGROUPS
+	help
+	  Create dummy schedtune cgroup nodes for legacy userspace.
+
 config CGROUP_PERF
 	bool "Perf controller"
 	depends on PERF_EVENTS
