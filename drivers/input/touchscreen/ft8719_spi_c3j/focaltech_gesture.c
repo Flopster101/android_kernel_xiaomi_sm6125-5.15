@@ -34,6 +34,8 @@
 * 1.Included header files
 *****************************************************************************/
 #include "focaltech_core.h"
+#include <linux/pm_wakeup.h>
+#include <linux/pm_wakeirq.h>
 #ifdef CONFIG_TOUCHSCREEN_COMMON
 #include <linux/input/tp_common.h>
 #endif
@@ -549,6 +551,11 @@ int fts_gesture_init(struct fts_ts_data *ts_data)
         FTS_ERROR("%s: Failed to create double_tap node err=%d\n",
                   __func__, ret);
     }
+#endif
+
+#ifdef CONFIG_PM
+    if (ts_data && ts_data->input_dev)
+        device_init_wakeup(&ts_data->input_dev->dev, true);
 #endif
 
     memset(&fts_gesture_data, 0, sizeof(struct fts_gesture_st));
