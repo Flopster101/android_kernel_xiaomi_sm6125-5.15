@@ -110,3 +110,6 @@ obj-$(CONFIG_LEDS_TRIGGERS)		+= trigger/
 
 # LED Blink
 obj-y					+= blink/
+
+# I2C Backlight Drivers
+obj-$(CONFIG_BACKLIGHT_KTD3136)	+= ktd3136_bl.o

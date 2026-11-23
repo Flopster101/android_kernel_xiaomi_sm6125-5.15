@@ -939,4 +939,11 @@ source "drivers/leds/flash/Kconfig"
 comment "LED Triggers"
 source "drivers/leds/trigger/Kconfig"
 
+config BACKLIGHT_KTD3136
+	tristate "Backlight driver for the KTD3136/LM3697 i2c chip"
+	depends on I2C && OF
+	help
+	  Say Y to enable the dual-detect KTD3136 / LM3697 i2c
+	  backlight dimmer found on ginkgo.
+
 endif # NEW_LEDS
