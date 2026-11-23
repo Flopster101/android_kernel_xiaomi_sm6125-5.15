@@ -615,10 +615,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	ret = geni_icc_disable(&gi2c->se);
-	if (ret)
-		return ret;
-
+	/* Releasing QUP core ICC votes here resets the board after first transfer. */
 	dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
 
 	gi2c->suspended = 1;
@@ -658,20 +655,13 @@ static void geni_i2c_shutdown(struct platform_device *pdev)
 
 static int __maybe_unused geni_i2c_runtime_suspend(struct device *dev)
 {
-	int ret;
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
 
+	/* Keep SE resources and ICC votes held to avoid board reset. */
 	disable_irq(gi2c->irq);
-	ret = geni_se_resources_off(&gi2c->se);
-	if (ret) {
-		enable_irq(gi2c->irq);
-		return ret;
+	gi2c->suspended = 1;
 
-	} else {
-		gi2c->suspended = 1;
-	}
-
-	return geni_icc_disable(&gi2c->se);
+	return 0;
 }
 
 static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
