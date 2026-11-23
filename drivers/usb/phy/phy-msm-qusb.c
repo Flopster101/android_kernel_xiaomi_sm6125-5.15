@@ -458,14 +458,18 @@ static void qusb_phy_write_seq(void __iomem *base, u32 *seq, int cnt,
 	}
 }
 
+static int qusb_phy_enable_phy(struct qusb_phy *qphy);
+
 static int qusb_phy_init(struct usb_phy *phy)
 {
 	struct qusb_phy *qphy = container_of(phy, struct qusb_phy, phy);
 	int ret, reset_val = 0;
+	int pll_retries = 5;
 	u8 reg;
 	bool pll_lock_fail = false;
 
-	qusb_phy_enable_clocks(qphy, true);
+	/* Power rails and 1p8 clamp must be active before register init. */
+	qusb_phy_enable_phy(qphy);
 	if (qphy->eud_enable_reg && readl_relaxed(qphy->eud_enable_reg)) {
 		dev_err(qphy->phy.dev, "eud is enabled\n");
 		return 0;
@@ -597,18 +601,28 @@ static int qusb_phy_init(struct usb_phy *phy)
 		usleep_range(100, 110);
 	}
 
-	if (qphy->major_rev < 2) {
-		reg = readb_relaxed(qphy->base + QUSB2PHY_PLL_STATUS);
-		dev_dbg(phy->dev, "QUSB2PHY_PLL_STATUS:%x\n", reg);
-		if (!(reg & QUSB2PHY_PLL_LOCK))
-			pll_lock_fail = true;
-	} else {
-		reg = readb_relaxed(qphy->base +
-				QUSB2PHY_PLL_COMMON_STATUS_ONE);
-		dev_dbg(phy->dev, "QUSB2PHY_PLL_COMMON_STATUS_ONE:%x\n", reg);
-		if (!(reg & CORE_READY_STATUS))
-			pll_lock_fail = true;
-	}
+	do {
+		pll_lock_fail = false;
+
+		if (qphy->major_rev < 2) {
+			reg = readb_relaxed(qphy->base + QUSB2PHY_PLL_STATUS);
+			dev_dbg(phy->dev, "QUSB2PHY_PLL_STATUS:%x\n", reg);
+			if (!(reg & QUSB2PHY_PLL_LOCK))
+				pll_lock_fail = true;
+		} else {
+			reg = readb_relaxed(qphy->base +
+					QUSB2PHY_PLL_COMMON_STATUS_ONE);
+			dev_dbg(phy->dev,
+				"QUSB2PHY_PLL_COMMON_STATUS_ONE:%x\n", reg);
+			if (!(reg & CORE_READY_STATUS))
+				pll_lock_fail = true;
+		}
+
+		if (!pll_lock_fail)
+			break;
+
+		usleep_range(1000, 1100);
+	} while (--pll_retries);
 
 	if (pll_lock_fail)
 		dev_err(phy->dev, "QUSB PHY PLL LOCK fails:%x\n", reg);
