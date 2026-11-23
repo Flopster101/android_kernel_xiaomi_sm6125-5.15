@@ -325,6 +325,8 @@ source "drivers/gpu/drm/virtio/Kconfig"
 
 source "drivers/gpu/drm/msm/Kconfig"
 
+source "$(shell,test -f $(srctree)/techpack/display/Kconfig && echo techpack/display/Kconfig || echo /dev/null)"
+
 source "drivers/gpu/drm/fsl-dcu/Kconfig"
 
 source "drivers/gpu/drm/tegra/Kconfig"
