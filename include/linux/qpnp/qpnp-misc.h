@@ -12,7 +12,7 @@ enum twm_state {
 	PMIC_TWM_CLEAR,
 	PMIC_TWM_ENABLE,
 };
-#ifdef CONFIG_QPNP_MISC_MODULE
+#if IS_ENABLED(CONFIG_QPNP_MISC)
 /**
  * qpnp_misc_irqs_available - check if IRQs are available
  *
