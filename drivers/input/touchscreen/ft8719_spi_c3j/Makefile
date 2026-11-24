@@ -1,16 +1,17 @@
 # Makefile for the focaltech touchscreen drivers.
 
 
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_core.o
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_ex_fun.o
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_ex_mode.o
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_gesture.o
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_esdcheck.o
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)   +=  focaltech_point_report_check.o
+obj-$(CONFIG_TOUCHSCREEN_FTS_C3J) += ft8719_spi_c3j.o
 
-
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)   +=  focaltech_spi.o
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_flash.o
-
-obj-$(CONFIG_TOUCHSCREEN_FTS_C3J)	+=  focaltech_test/
+ft8719_spi_c3j-y := focaltech_core.o \
+	focaltech_ex_fun.o \
+	focaltech_ex_mode.o \
+	focaltech_gesture.o \
+	focaltech_esdcheck.o \
+	focaltech_point_report_check.o \
+	focaltech_spi.o \
+	focaltech_flash.o \
+	focaltech_test/focaltech_test.o \
+	focaltech_test/focaltech_test_ini.o \
+	focaltech_test/supported_ic/focaltech_test_ft8719.o
 

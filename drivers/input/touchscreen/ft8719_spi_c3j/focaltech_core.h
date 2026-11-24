@@ -47,7 +47,7 @@
 #include <linux/vmalloc.h>
 #include <linux/gpio.h>
 #include <linux/regulator/consumer.h>
-#include <asm/uaccess.h>
+#include <linux/uaccess.h>
 #include <linux/firmware.h>
 #include <linux/debugfs.h>
 #include <linux/mutex.h>
@@ -64,8 +64,12 @@
 #include <linux/dma-mapping.h>
 #include "focaltech_common.h"
 
-#if FTS_GESTURE_EN
 #include <linux/pm_runtime.h>
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#include <drm/drm_panel.h>
+#include <linux/soc/qcom/panel_event_notifier.h>
+#elif defined(CONFIG_FB)
+#include <linux/notifier.h>
 #endif
 
 /*****************************************************************************
@@ -120,9 +124,9 @@ struct ftxxxx_proc {
 };
 
 struct fts_ts_platform_data {
-    u32 irq_gpio;
+    int irq_gpio;
     u32 irq_gpio_flags;
-    u32 reset_gpio;
+    int reset_gpio;
     u32 reset_gpio_flags;
     bool have_key;
     u32 key_number;
@@ -197,7 +201,10 @@ struct fts_ts_data {
     struct pinctrl_state *pins_suspend;
     struct pinctrl_state *pins_release;
 #endif
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+    struct drm_panel *active_panel;
+    void *notifier_cookie;
+#elif defined(CONFIG_FB)
     struct notifier_block fb_notif;
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
     struct early_suspend early_suspend;

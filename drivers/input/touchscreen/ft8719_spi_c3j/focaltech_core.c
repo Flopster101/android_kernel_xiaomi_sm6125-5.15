@@ -38,9 +38,11 @@
 #include <linux/of_device.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#include <drm/drm_panel.h>
+#include <linux/soc/qcom/panel_event_notifier.h>
+#elif defined(CONFIG_FB)
 #include <linux/notifier.h>
-#include <linux/msm_drm_notify.h>
 #include <linux/fb.h>
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 #include <linux/earlysuspend.h>
@@ -68,7 +70,9 @@
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 #ifdef CHECK_TOUCH_VENDOR
+#ifndef MODULE
 extern char *saved_command_line;
+#endif
 #endif
 
 struct fts_ts_data *fts_data;
@@ -414,8 +418,8 @@ static int fts_input_report_key(struct fts_ts_data *data, int index)
 	int i = 0;
 	int x = data->events[index].x;
 	int y = data->events[index].y;
-	int *x_dim = &data->pdata->key_x_coords[0];
-	int *y_dim = &data->pdata->key_y_coords[0];
+	u32 *x_dim = &data->pdata->key_x_coords[0];
+	u32 *y_dim = &data->pdata->key_y_coords[0];
 
 	if (!data->pdata->have_key) {
 		return -EINVAL;
@@ -1239,16 +1243,22 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 				 pdata->key_x_coords[2], pdata->key_y_coords[2]);
 	}
 
-	/* reset, irq gpio info */
-	pdata->reset_gpio = of_get_named_gpio_flags(np, "focaltech,reset-gpio",
-						0, &pdata->reset_gpio_flags);
-	if (pdata->reset_gpio < 0)
-		FTS_ERROR("Unable to get reset_gpio");
+	{
+		enum of_gpio_flags flags;
 
-	pdata->irq_gpio = of_get_named_gpio_flags(np, "focaltech,irq-gpio",
-					  0, &pdata->irq_gpio_flags);
-	if (pdata->irq_gpio < 0)
-		FTS_ERROR("Unable to get irq_gpio");
+		/* reset, irq gpio info */
+		pdata->reset_gpio = of_get_named_gpio_flags(np, "focaltech,reset-gpio",
+							0, &flags);
+		pdata->reset_gpio_flags = flags;
+		if (pdata->reset_gpio < 0)
+			FTS_ERROR("Unable to get reset_gpio");
+
+		pdata->irq_gpio = of_get_named_gpio_flags(np, "focaltech,irq-gpio",
+						  0, &flags);
+		pdata->irq_gpio_flags = flags;
+		if (pdata->irq_gpio < 0)
+			FTS_ERROR("Unable to get irq_gpio");
+	}
 
 	ret = of_property_read_u32(np, "focaltech,max-touch-number", &temp_val);
 	if (ret < 0) {
@@ -1270,7 +1280,68 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 	return 0;
 }
 
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+static int fts_check_dt(struct device_node *np, struct fts_ts_data *ts_data)
+{
+	int i;
+	int count;
+	struct device_node *node;
+	struct drm_panel *panel;
+
+	count = of_count_phandle_with_args(np, "panel", NULL);
+	if (count <= 0) {
+		FTS_ERROR("no panel phandle found in dt");
+		return 0;
+	}
+
+	for (i = 0; i < count; i++) {
+		node = of_parse_phandle(np, "panel", i);
+		panel = of_drm_find_panel(node);
+		of_node_put(node);
+		if (!IS_ERR(panel)) {
+			ts_data->active_panel = panel;
+			return 0;
+		}
+	}
+
+	return -EPROBE_DEFER;
+}
+
+static void fts_resume_work(struct work_struct *work)
+{
+	struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
+						          resume_work);
+
+	fts_ts_resume(ts_data->dev);
+}
+
+static void fts_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *client_data)
+{
+	struct fts_ts_data *ts_data = client_data;
+
+	if (!notification || !ts_data)
+		return;
+
+	switch (notification->notif_type) {
+	case DRM_PANEL_EVENT_UNBLANK:
+		if (!notification->notif_data.early_trigger) {
+			FTS_INFO("panel unblank");
+			queue_work(ts_data->ts_workqueue, &ts_data->resume_work);
+		}
+		break;
+	case DRM_PANEL_EVENT_BLANK:
+		if (notification->notif_data.early_trigger) {
+			FTS_INFO("panel blank early trigger");
+			cancel_work_sync(&ts_data->resume_work);
+			fts_ts_suspend(ts_data->dev);
+		}
+		break;
+	default:
+		break;
+	}
+}
+#elif defined(CONFIG_FB)
 static void fts_resume_work(struct work_struct *work)
 {
 	struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
@@ -1283,11 +1354,14 @@ static int fb_notifier_callback(struct notifier_block *self,
 						        unsigned long event, void *data)
 {
 	int *blank = NULL;
-	struct msm_drm_notifier *evdata = data;
+	struct fb_event *evdata = data;
 	struct fts_ts_data *ts_data = container_of(self, struct fts_ts_data,
 						          fb_notif);
 
-	if (!(event == MSM_DRM_EARLY_EVENT_BLANK || event == MSM_DRM_EVENT_BLANK)) {
+	if (!evdata || !evdata->data)
+		return 0;
+
+	if (!(event == FB_EARLY_EVENT_BLANK || event == FB_EVENT_BLANK)) {
 		FTS_INFO("event(%lu) do not need process", event);
 		return 0;
 	}
@@ -1295,18 +1369,18 @@ static int fb_notifier_callback(struct notifier_block *self,
 	blank = evdata->data;
 	FTS_INFO("FB event:%lu,blank:%d", event, *blank);
 	switch (*blank) {
-	case MSM_DRM_BLANK_UNBLANK:
-		if (MSM_DRM_EARLY_EVENT_BLANK == event) {
+	case FB_BLANK_UNBLANK:
+		if (FB_EARLY_EVENT_BLANK == event) {
 			FTS_INFO("resume: event = %lu, not care", event);
-		} else if (MSM_DRM_EVENT_BLANK == event) {
+		} else if (FB_EVENT_BLANK == event) {
 			queue_work(fts_data->ts_workqueue, &fts_data->resume_work);
 		}
 		break;
-	case MSM_DRM_BLANK_POWERDOWN:
-		if (MSM_DRM_EARLY_EVENT_BLANK == event) {
+	case FB_BLANK_POWERDOWN:
+		if (FB_EARLY_EVENT_BLANK == event) {
 			cancel_work_sync(&fts_data->resume_work);
 			fts_ts_suspend(ts_data->dev);
-		} else if (MSM_DRM_EVENT_BLANK == event) {
+		} else if (FB_EVENT_BLANK == event) {
 			FTS_INFO("suspend: event = %lu, not care", event);
 		}
 		break;
@@ -1380,20 +1454,17 @@ static int32_t fts_ts_get_regulator(bool get)
 	return 0;
 
 put_regulator:
-	if (ts_data->pwr_vdd) {
+	if (!IS_ERR_OR_NULL(ts_data->pwr_vdd))
 		regulator_put(ts_data->pwr_vdd);
-		ts_data->pwr_vdd = NULL;
-	}
+	ts_data->pwr_vdd = NULL;
 
-	if (ts_data->pwr_lab) {
+	if (!IS_ERR_OR_NULL(ts_data->pwr_lab))
 		regulator_put(ts_data->pwr_lab);
-		ts_data->pwr_lab = NULL;
-	}
+	ts_data->pwr_lab = NULL;
 
-	if (ts_data->pwr_ibb) {
+	if (!IS_ERR_OR_NULL(ts_data->pwr_ibb))
 		regulator_put(ts_data->pwr_ibb);
-		ts_data->pwr_ibb = NULL;
-	}
+	ts_data->pwr_ibb = NULL;
 
 	return ret;
 }
@@ -1473,6 +1544,14 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 		ret = fts_parse_dt(ts_data->dev, ts_data->pdata);
 		if (ret)
 			FTS_ERROR("device-tree parse fail");
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+		ret = fts_check_dt(ts_data->dev->of_node, ts_data);
+		if (ret) {
+			FTS_ERROR("panel not ready yet, deferring probe");
+			kfree_safe(ts_data->pdata);
+			return ret;
+		}
+#endif
 	} else {
 		if (ts_data->dev->platform_data) {
 			memcpy(ts_data->pdata, ts_data->dev->platform_data, pdata_size);
@@ -1602,12 +1681,28 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 		FTS_ERROR("init fw upgrade fail");
 	}
 
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (ts_data->ts_workqueue) {
+		INIT_WORK(&ts_data->resume_work, fts_resume_work);
+	}
+	if (ts_data->active_panel) {
+		ts_data->notifier_cookie = panel_event_notifier_register(
+				PANEL_EVENT_NOTIFICATION_PRIMARY,
+				PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH,
+				ts_data->active_panel,
+				fts_panel_notifier_callback, ts_data);
+		if (IS_ERR(ts_data->notifier_cookie)) {
+			ret = PTR_ERR(ts_data->notifier_cookie);
+			ts_data->notifier_cookie = NULL;
+			FTS_ERROR("Unable to register panel_event_notifier: %d", ret);
+		}
+	}
+#elif defined(CONFIG_FB)
 	if (ts_data->ts_workqueue) {
 		INIT_WORK(&ts_data->resume_work, fts_resume_work);
 	}
 	ts_data->fb_notif.notifier_call = fb_notifier_callback;
-	ret = msm_drm_register_client(&ts_data->fb_notif);
+	ret = fb_register_client(&ts_data->fb_notif);
 	if (ret) {
 		FTS_ERROR("[FB]Unable to register fb_notifier: %d", ret);
 	}
@@ -1684,18 +1779,27 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 
 	fts_bus_exit(ts_data);
 
-	free_irq(ts_data->irq, ts_data);
-	input_unregister_device(ts_data->input_dev);
+	pm_runtime_disable(ts_data->dev);
 
-	if (ts_data->ts_workqueue)
-		destroy_workqueue(ts_data->ts_workqueue);
-
-#if defined(CONFIG_FB)
-	if (msm_drm_unregister_client(&ts_data->fb_notif))
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (ts_data->notifier_cookie) {
+		panel_event_notifier_unregister(ts_data->notifier_cookie);
+		ts_data->notifier_cookie = NULL;
+	}
+#elif defined(CONFIG_FB)
+	if (fb_unregister_client(&ts_data->fb_notif))
 		FTS_ERROR("Error occurred while unregistering fb_notifier.");
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts_data->early_suspend);
 #endif
+
+	free_irq(ts_data->irq, ts_data);
+	input_unregister_device(ts_data->input_dev);
+
+	if (ts_data->ts_workqueue) {
+		cancel_work_sync(&ts_data->resume_work);
+		destroy_workqueue(ts_data->ts_workqueue);
+	}
 
 	if (gpio_is_valid(ts_data->pdata->reset_gpio))
 		gpio_free(ts_data->pdata->reset_gpio);
@@ -1897,6 +2001,7 @@ static const struct spi_device_id fts_ts_id[] = {
 	{FTS_DRIVER_NAME, 0},
 	{},
 };
+MODULE_DEVICE_TABLE(spi, fts_ts_id);
 static const struct of_device_id fts_dt_match[] = {
 	{.compatible = "focaltech,fts", },
 	{},
@@ -1924,21 +2029,34 @@ static int __init fts_ts_init(void)
 	FTS_FUNC_ENTER();
 
 #ifdef CHECK_TOUCH_VENDOR
-	if (IS_ERR_OR_NULL(saved_command_line)){
-		FTS_ERROR("saved_command_line ERROR!");
-		return -ENOMEM;
-	} else {
-		if (strstr(saved_command_line,"huaxing") != NULL) {
-			FTS_INFO("TP info: [Vendor]huaxing [IC]ft8719");
+	{
+		const char *cmdline = NULL;
+		struct device_node *chosen = of_find_node_by_path("/chosen");
+
+		if (chosen) {
+			of_property_read_string(chosen, "bootargs", &cmdline);
+			of_node_put(chosen);
+		}
+#ifndef MODULE
+		if (!cmdline)
+			cmdline = saved_command_line;
+#endif
+		if (IS_ERR_OR_NULL(cmdline)) {
+			FTS_ERROR("cmdline ERROR!");
+			return -ENOMEM;
 		} else {
-			FTS_ERROR("Unknow Touch");
+			if (strstr(cmdline, "huaxing") != NULL) {
+				FTS_INFO("TP info: [Vendor]huaxing [IC]ft8719");
+			} else {
+				FTS_ERROR("Unknow Touch");
+				return -ENODEV;
+			}
+		}
+
+		if (strstr(cmdline, "androidboot.mode=charger") != NULL) {
+			FTS_INFO("androidboot.mode=charger, doesn't support touch in the charging mode!");
 			return -ENODEV;
 		}
-	}
-
-	if (strstr(saved_command_line, "androidboot.mode=charger") != NULL) {
-		FTS_INFO("androidboot.mode=charger, doesn't support touch in the charging mode!");
-		return -ENODEV;
 	}
 #endif
 

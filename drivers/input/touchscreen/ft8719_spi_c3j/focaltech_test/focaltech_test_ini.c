@@ -133,22 +133,6 @@ static int fts_strncmp(const char *cs, const char *ct, int count)
 	return 0;
 }
 
-static int isspace(int x)
-{
-	if (x == ' ' || x == '\t' || x == '\n' || x == '\f' || x == '\b' || x == '\r')
-		return 1;
-	else
-		return 0;
-}
-
-static int isdigit(int x)
-{
-	if (x <= '9' && x >= '0')
-		return 1;
-	else
-		return 0;
-}
-
 static long fts_atol(char *nptr)
 {
 	int c; /* current char */
@@ -196,13 +180,8 @@ static int fts_test_get_ini_size(char *config_name)
 		return -EIO;
 	}
 
-#if 1
-	inode = pfile->f_inode;
-#else
-	/* reserved for linux earlier verion */
-	inode = pfile->f_dentry->d_inode;
-#endif
-	fsize = inode->i_size;
+	inode = file_inode(pfile);
+	fsize = i_size_read(inode);
 	filp_close(pfile, NULL);
 
 	FTS_TEST_FUNC_ENTER();
@@ -217,7 +196,6 @@ static int fts_test_read_ini_data(char *config_name, char *config_buf)
 	off_t fsize = 0;
 	char filepath[128];
 	loff_t pos = 0;
-	mm_segment_t old_fs;
 
 	FTS_TEST_FUNC_ENTER();
 
@@ -231,19 +209,11 @@ static int fts_test_read_ini_data(char *config_name, char *config_buf)
 		return -EIO;
 	}
 
-#if 1
-	inode = pfile->f_inode;
-#else
-	/* reserved for linux earlier verion */
-	inode = pfile->f_dentry->d_inode;
-#endif
-	fsize = inode->i_size;
-	old_fs = get_fs();
-	set_fs(KERNEL_DS);
+	inode = file_inode(pfile);
+	fsize = i_size_read(inode);
 	pos = 0;
-	vfs_read(pfile, config_buf, fsize, &pos);
+	kernel_read(pfile, config_buf, fsize, &pos);
 	filp_close(pfile, NULL);
-	set_fs(old_fs);
 
 	FTS_TEST_FUNC_EXIT();
 	return 0;
@@ -1207,15 +1177,17 @@ static void ini_init_interface(struct ini_data *ini)
 
 	/* IC type */
 	ini_get_string_value("Interface", "IC_Type", str);
-	snprintf(ini->ic_name, MAX_IC_NAME_LEN, "%s", str);
+	strscpy(ini->ic_name, str, MAX_IC_NAME_LEN);
 
 	value = ini_get_ic_code(str);
 	ini->ic_code = value;
 	FTS_TEST_INFO("ic name:%s, ic code:%x", ini->ic_name, ini->ic_code);
 
 	if (IC_HW_MC_SC == tdata->func->hwtype) {
-		get_value_interface("Normalize_Type", &value);
-		tdata->normalize = (u8)value;
+		int norm_val = 0;
+
+		get_value_interface("Normalize_Type", &norm_val);
+		tdata->normalize = (u8)norm_val;
 		FTS_TEST_DBG("normalize:%d", tdata->normalize);
 	}
 }

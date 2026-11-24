@@ -1131,7 +1131,6 @@ static int fts_test_save_test_data(char *file_name, char *data_buf, int len)
 	struct file *pfile = NULL;
 	char filepath[128];
 	loff_t pos;
-	mm_segment_t old_fs;
 
 	FTS_TEST_FUNC_ENTER();
 	memset(filepath, 0, sizeof(filepath));
@@ -1144,12 +1143,9 @@ static int fts_test_save_test_data(char *file_name, char *data_buf, int len)
 		return -EIO;
 	}
 
-	old_fs = get_fs();
-	set_fs(KERNEL_DS);
 	pos = 0;
-	vfs_write(pfile, data_buf, len, &pos);
+	kernel_write(pfile, data_buf, len, &pos);
 	filp_close(pfile, NULL);
-	set_fs(old_fs);
 
 	FTS_TEST_FUNC_EXIT();
 	return 0;
@@ -2214,13 +2210,11 @@ err_disable_clb_fail:
 	return single_open(file, tp_data_dump_proc_show, NULL);
 }
 
-static const struct file_operations tp_data_dump_proc_fops =
-{
-	.owner = THIS_MODULE,
-	.open = tp_data_dump_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
+static const struct proc_ops tp_data_dump_proc_fops = {
+	.proc_open = tp_data_dump_proc_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
 };
 
 static int fts_tp_data_dump_proc_init(void)

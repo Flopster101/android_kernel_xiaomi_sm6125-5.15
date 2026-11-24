@@ -22,7 +22,8 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/debugfs.h>
-#include <asm/uaccess.h>
+#include <linux/seq_file.h>
+#include <linux/uaccess.h>
 #include <linux/i2c.h>//iic
 #include <linux/delay.h>//msleep
 #include <linux/string.h>

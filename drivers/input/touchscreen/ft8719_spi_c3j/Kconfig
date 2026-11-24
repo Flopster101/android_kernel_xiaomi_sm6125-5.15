@@ -3,7 +3,7 @@
 #
 
 config TOUCHSCREEN_FTS_C3J
-	bool "Focaltech Touchscreen"
+	tristate "Focaltech Touchscreen"
 	depends on SPI
 	default n
 	help

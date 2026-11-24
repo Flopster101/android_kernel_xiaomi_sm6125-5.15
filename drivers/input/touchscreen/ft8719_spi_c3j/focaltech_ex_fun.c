@@ -277,10 +277,9 @@ proc_read_err:
 	return ret;
 }
 
-static const struct file_operations fts_proc_fops = {
-	.owner  = THIS_MODULE,
-	.read   = fts_debug_read,
-	.write  = fts_debug_write,
+static const struct proc_ops fts_proc_fops = {
+	.proc_read  = fts_debug_read,
+	.proc_write = fts_debug_write,
 };
 #else
 static int fts_debug_write(
@@ -527,9 +526,9 @@ static ssize_t fts_irq_show(
 	struct device *dev, struct device_attribute *attr, char *buf)
 {
 	ssize_t count = 0;
-	struct irq_desc *desc = irq_to_desc(fts_data->irq);
 
-	count = snprintf(buf, PAGE_SIZE, "irq_depth:%d\n", desc->depth);
+	count = snprintf(buf, PAGE_SIZE, "irq_depth:%d\n",
+			fts_data->irq_disabled ? 1 : 0);
 
 	return count;
 }
@@ -825,10 +824,10 @@ static ssize_t fts_tprwreg_store(
 				rw_op.res = fts_read_reg(reg, &val);
 				rw_op.val = val;
 			} else {
-				char reg;
+				u8 reg;
 				reg = rw_op.reg & 0xFF;
 
-				rw_op.res = fts_read(&reg, 1, rw_op.opbuf, rw_op.len);
+				rw_op.res = fts_read(&reg, 1, (u8 *)rw_op.opbuf, rw_op.len);
 			}
 
 			if (rw_op.res < 0) {
@@ -845,7 +844,7 @@ static ssize_t fts_tprwreg_store(
 				val = rw_op.val & 0xFF;
 				rw_op.res = fts_write_reg(reg, val);
 			} else {
-				rw_op.res = fts_write(rw_op.opbuf, rw_op.len);
+				rw_op.res = fts_write((u8 *)rw_op.opbuf, rw_op.len);
 			}
 			if (rw_op.res < 0) {
 				FTS_ERROR("Could not write 0x%02x", rw_op.reg);
