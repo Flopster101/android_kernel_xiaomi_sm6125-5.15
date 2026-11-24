@@ -19,12 +19,20 @@
 #ifndef 	_LINUX_NVT_TOUCH_H
 #define		_LINUX_NVT_TOUCH_H
 
+#include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/of.h>
 #include <linux/spi/spi.h>
 #include <linux/uaccess.h>
 #include <linux/regulator/consumer.h>
+
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#include <drm/drm_panel.h>
+#include <linux/soc/qcom/panel_event_notifier.h>
+#elif defined(CONFIG_FB)
+#include <linux/notifier.h>
+#endif
 
 #ifdef CONFIG_HAS_EARLYSUSPEND
 #include <linux/earlysuspend.h>
@@ -113,31 +121,29 @@ extern const uint16_t gesture_key_array[];
 #define TP_VENDOR_HUAXING   0x02
 #define TP_VENDOR_EBBG      0x03
 
-//new qcom platform use
-#define _MSM_DRM_NOTIFY_H_
-
 struct nvt_ts_data {
 	struct spi_device *client;
 	struct input_dev *input_dev;
 	struct delayed_work nvt_fwu_work;
 	uint16_t addr;
-	int8_t phys[32];
-#if defined(CONFIG_FB)
+	char phys[32];
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 	struct workqueue_struct *workqueue;
 	struct work_struct resume_work;
-#ifdef _MSM_DRM_NOTIFY_H_
-	struct notifier_block drm_notif;
-#else
+	struct drm_panel *active_panel;
+	void *notifier_cookie;
+#elif defined(CONFIG_FB)
+	struct workqueue_struct *workqueue;
+	struct work_struct resume_work;
 	struct notifier_block fb_notif;
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	struct early_suspend early_suspend;
 #endif
 #ifdef CHECK_TOUCH_VENDOR
 	uint8_t touch_vendor_id;
 #endif
-	uint8_t boot_update_firmware_name[FIRMWARE_NAME_LEN];
-	uint8_t mp_update_firmware_name[FIRMWARE_NAME_LEN];
+	char boot_update_firmware_name[FIRMWARE_NAME_LEN];
+	char mp_update_firmware_name[FIRMWARE_NAME_LEN];
 	uint8_t fw_ver;
 	uint8_t x_num;
 	uint8_t y_num;
@@ -159,13 +165,13 @@ struct nvt_ts_data {
 	uint8_t *xbuf;
 	struct mutex xbuf_lock;
 	bool irq_enabled;
-#if WAKEUP_GESTURE
-	bool delay_gesture;
-	bool is_gesture_mode;
 #ifdef CONFIG_PM
 	bool dev_pm_suspend;
 	struct completion dev_pm_suspend_completion;
 #endif
+#if WAKEUP_GESTURE
+	bool delay_gesture;
+	bool is_gesture_mode;
 	struct regulator *pwr_vdd; /* IOVCC 1.8V */
 	struct regulator *pwr_lab; /* VSP +5V */
 	struct regulator *pwr_ibb; /* VSN -5V */

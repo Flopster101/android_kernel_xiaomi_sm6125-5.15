@@ -17,6 +17,7 @@
  *
  */
 
+#include <linux/fs.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
@@ -359,7 +360,6 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 	int32_t iArrayIndex = 0;
 	struct file *fp = NULL;
 	char *fbufp = NULL;
-	mm_segment_t org_fs;
 	int32_t write_ret = 0;
 	uint32_t output_len = 0;
 	loff_t pos = 0;
@@ -395,12 +395,9 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 	sprintf(fbufp + y_ch * x_ch * 7 + y_ch * 2 + Key_Channel * 7, "\r\n");
 #endif /* #if TOUCH_KEY_NUM > 0 */
 
-	org_fs = get_fs();
-	set_fs(KERNEL_DS);
 	fp = filp_open(file_path, O_RDWR | O_CREAT, 0644);
 	if (fp == NULL || IS_ERR(fp)) {
 		NVT_ERR("open %s failed\n", file_path);
-		set_fs(org_fs);
 		if (fbufp) {
 			kfree(fbufp);
 			fbufp = NULL;
@@ -414,10 +411,9 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 	output_len = y_ch * x_ch * 7 + y_ch * 2;
 #endif /* #if TOUCH_KEY_NUM > 0 */
 	pos = offset;
-	write_ret = vfs_write(fp, (char __user *)fbufp, output_len, &pos);
+	write_ret = kernel_write(fp, fbufp, output_len, &pos);
 	if (write_ret <= 0) {
 		NVT_ERR("write %s failed\n", file_path);
-		set_fs(org_fs);
 		if (fp) {
 			filp_close(fp, NULL);
 			fp = NULL;
@@ -428,8 +424,6 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 		}
 		return -1;
 	}
-
-	set_fs(org_fs);
 	if (fp) {
 		filp_close(fp, NULL);
 		fp = NULL;
@@ -1197,7 +1191,7 @@ return:
 static int32_t nvt_selftest_open(struct inode *inode, struct file *file)
 {
 	struct device_node *np = ts->client->dev.of_node;
-	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
+	char mpcriteria[32] = {0};	//novatek-mp-criteria-default
 
 	TestResult_Short = 0;
 	TestResult_Open = 0;
@@ -1355,12 +1349,11 @@ static int32_t nvt_selftest_open(struct inode *inode, struct file *file)
 	return seq_open(file, &nvt_selftest_seq_ops);
 }
 
-static const struct file_operations nvt_selftest_fops = {
-	.owner = THIS_MODULE,
-	.open = nvt_selftest_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
+static const struct proc_ops nvt_selftest_fops = {
+	.proc_open = nvt_selftest_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
 };
 
 #ifdef CONFIG_OF
@@ -1375,7 +1368,7 @@ int32_t nvt_mp_parse_ain(struct device_node *np, const char *name, uint8_t *arra
 {
 	struct property *data;
 	int32_t len, ret;
-	int32_t tmp[40];
+	u32 tmp[40];
 	int32_t i;
 
 	data = of_find_property(np, name, &len);
@@ -1411,7 +1404,7 @@ Description:
 return:
 	n.a.
 *******************************************************/
-int32_t nvt_mp_parse_u32(struct device_node *np, const char *name, int32_t *para)
+int32_t nvt_mp_parse_u32(struct device_node *np, const char *name, u32 *para)
 {
 	int32_t ret;
 
@@ -1451,7 +1444,7 @@ int32_t nvt_mp_parse_array(struct device_node *np, const char *name, int32_t *ar
 		return -1;
 	} else {
 		NVT_LOG("%s. len=%d\n", name, len);
-		ret = of_property_read_u32_array(np, name, array, len);
+		ret = of_property_read_u32_array(np, name, (u32 *)array, len);
 		if (ret) {
 			NVT_ERR("error reading %s. ret=%d\n", name, ret);
 			return -1;
@@ -1503,80 +1496,85 @@ int32_t nvt_mp_parse_dt(struct device_node *root, const char *node_compatible)
 
 	/* MP Config*/
 	if (nvt_mp_parse_u32(np, "IC_X_CFG_SIZE", &IC_X_CFG_SIZE))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_u32(np, "IC_Y_CFG_SIZE", &IC_Y_CFG_SIZE))
-		return -1;
+		goto err_out;
 
 #if TOUCH_KEY_NUM > 0
 	if (nvt_mp_parse_u32(np, "IC_KEY_CFG_SIZE", &IC_KEY_CFG_SIZE))
-		return -1;
+		goto err_out;
 #endif
 
 	if (nvt_mp_parse_u32(np, "X_Channel", &X_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_u32(np, "Y_Channel", &Y_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_ain(np, "AIN_X", AIN_X, IC_X_CFG_SIZE))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_ain(np, "AIN_Y", AIN_Y, IC_Y_CFG_SIZE))
-		return -1;
+		goto err_out;
 
 #if TOUCH_KEY_NUM > 0
 	if (nvt_mp_parse_ain(np, "AIN_KEY", AIN_KEY, IC_KEY_CFG_SIZE))
-		return -1;
+		goto err_out;
 #endif
 
 	/* MP Criteria */
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_Short_Rawdata_P", PS_Config_Lmt_Short_Rawdata_P,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_Short_Rawdata_N", PS_Config_Lmt_Short_Rawdata_N,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_Open_Rawdata_P", PS_Config_Lmt_Open_Rawdata_P,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_Open_Rawdata_N", PS_Config_Lmt_Open_Rawdata_N,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_FW_Rawdata_P", PS_Config_Lmt_FW_Rawdata_P,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_FW_Rawdata_N", PS_Config_Lmt_FW_Rawdata_N,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_FW_CC_P", PS_Config_Lmt_FW_CC_P,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_FW_CC_N", PS_Config_Lmt_FW_CC_N,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_FW_Diff_P", PS_Config_Lmt_FW_Diff_P,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
 	if (nvt_mp_parse_array(np, "PS_Config_Lmt_FW_Diff_N", PS_Config_Lmt_FW_Diff_N,
 			X_Channel * Y_Channel + Key_Channel))
-		return -1;
+		goto err_out;
 
-	if (nvt_mp_parse_u32(np, "PS_Config_Diff_Test_Frame", &PS_Config_Diff_Test_Frame))
-		return -1;
+	if (nvt_mp_parse_u32(np, "PS_Config_Diff_Test_Frame", (u32 *)&PS_Config_Diff_Test_Frame))
+		goto err_out;
 
+	of_node_put(child);
 	NVT_LOG("Parse mp criteria done!\n");
 
 	return 0;
+
+err_out:
+	of_node_put(child);
+	return -1;
 }
 #endif /* #ifdef CONFIG_OF */
 

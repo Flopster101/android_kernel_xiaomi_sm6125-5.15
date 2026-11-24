@@ -27,10 +27,10 @@
 #include <linux/of_irq.h>
 #include <linux/pm_runtime.h>
 
-#if defined(CONFIG_FB)
-#ifdef CONFIG_DRM_MSM
-#include <linux/msm_drm_notify.h>
-#endif
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#include <drm/drm_panel.h>
+#include <linux/soc/qcom/panel_event_notifier.h>
+#elif defined(CONFIG_FB)
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
@@ -43,7 +43,9 @@
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
 #ifdef CHECK_TOUCH_VENDOR
+#ifndef MODULE
 extern char *saved_command_line;
+#endif
 
 //---Touch Vendor ID---
 static uint8_t touch_vendor_id = 0;
@@ -68,27 +70,28 @@ extern void nvt_mp_proc_deinit(void);
 #endif
 
 struct nvt_ts_data *ts;
-static bool driver_ready = false;
 
 #if BOOT_UPDATE_FIRMWARE
 static struct workqueue_struct *nvt_fwu_wq;
 extern void Boot_Update_Firmware(struct work_struct *work);
 #endif
 
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 static void nvt_ts_resume_work(struct work_struct *work);
-#ifdef _MSM_DRM_NOTIFY_H_
-static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
-#else
+static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *client_data);
+#elif defined(CONFIG_FB)
+static void nvt_ts_resume_work(struct work_struct *work);
 static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 static void nvt_ts_early_suspend(struct early_suspend *h);
 static void nvt_ts_late_resume(struct early_suspend *h);
 #endif
 
 #if WAKEUP_GESTURE
-extern void set_lcd_reset_gpio_keep_high(bool en);
+void __weak set_lcd_reset_gpio_keep_high(bool en)
+{
+}
 static int32_t nvt_ts_enable_regulator(bool en);
 #endif
 
@@ -215,8 +218,6 @@ return:
 *******************************************************/
 static void nvt_irq_enable(bool enable)
 {
-	struct irq_desc *desc;
-
 	if (enable) {
 		if (!ts->irq_enabled) {
 			enable_irq(ts->client->irq);
@@ -229,8 +230,7 @@ static void nvt_irq_enable(bool enable)
 		}
 	}
 
-	desc = irq_to_desc(ts->client->irq);
-	NVT_LOG("enable=%d, desc->depth=%d\n", enable, desc->depth);
+	NVT_LOG("enable=%d\n", enable);
 }
 
 /*******************************************************
@@ -893,11 +893,10 @@ static int32_t nvt_flash_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const struct file_operations nvt_flash_fops = {
-	.owner = THIS_MODULE,
-	.open = nvt_flash_open,
-	.release = nvt_flash_close,
-	.read = nvt_flash_read,
+static const struct proc_ops nvt_flash_fops = {
+	.proc_open = nvt_flash_open,
+	.proc_release = nvt_flash_close,
+	.proc_read = nvt_flash_read,
 };
 
 /*******************************************************
@@ -1057,17 +1056,48 @@ Description:
 return:
 	n.a.
 *******************************************************/
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+static int32_t nvt_check_dt(struct device_node *np)
+{
+	int i;
+	int count;
+	struct device_node *node;
+	struct drm_panel *panel;
+
+	count = of_count_phandle_with_args(np, "panel", NULL);
+	if (count <= 0) {
+		NVT_ERR("no panel phandle found in dt\n");
+		return 0;
+	}
+
+	for (i = 0; i < count; i++) {
+		node = of_parse_phandle(np, "panel", i);
+		panel = of_drm_find_panel(node);
+		of_node_put(node);
+		if (!IS_ERR(panel)) {
+			ts->active_panel = panel;
+			return 0;
+		}
+	}
+
+	return -EPROBE_DEFER;
+}
+#endif
+
 #ifdef CONFIG_OF
 static int32_t nvt_parse_dt(struct device *dev)
 {
 	struct device_node *np = dev->of_node;
+	enum of_gpio_flags flags;
 	int32_t ret = 0;
 
 #if NVT_TOUCH_SUPPORT_HW_RST
-	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
+	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &flags);
+	ts->reset_flags = flags;
 	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
 #endif
-	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
+	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &flags);
+	ts->irq_flags = flags;
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
 	ret = of_property_read_u32(np, "novatek,swrst-n8-addr", &SWRST_N8_ADDR);
@@ -1329,8 +1359,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 			input_x = (uint32_t)(point_data[position + 1] << 4) + (uint32_t) (point_data[position + 3] >> 4);
 			input_y = (uint32_t)(point_data[position + 2] << 4) + (uint32_t) (point_data[position + 3] & 0x0F);
-			if ((input_x < 0) || (input_y < 0))
-				continue;
 			if ((input_x > ts->abs_x_max) || (input_y > ts->abs_y_max))
 				continue;
 			input_w = (uint32_t)(point_data[position + 4]);
@@ -1536,20 +1564,17 @@ static int32_t nvt_ts_get_regulator(bool get)
 	return 0;
 
 put_regulator:
-	if (ts->pwr_vdd) {
+	if (!IS_ERR_OR_NULL(ts->pwr_vdd))
 		regulator_put(ts->pwr_vdd);
-		ts->pwr_vdd = NULL;
-	}
+	ts->pwr_vdd = NULL;
 
-	if (ts->pwr_lab) {
+	if (!IS_ERR_OR_NULL(ts->pwr_lab))
 		regulator_put(ts->pwr_lab);
-		ts->pwr_lab = NULL;
-	}
+	ts->pwr_lab = NULL;
 
-	if (ts->pwr_ibb) {
+	if (!IS_ERR_OR_NULL(ts->pwr_ibb))
 		regulator_put(ts->pwr_ibb);
-		ts->pwr_ibb = NULL;
-	}
+	ts->pwr_ibb = NULL;
 
 	return ret;
 }
@@ -1664,6 +1689,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		memcpy(ts->mp_update_firmware_name, MP_UPDATE_EBBG_FIRMWARE_NAME, sizeof(MP_UPDATE_EBBG_FIRMWARE_NAME));
 		break;
 	default:
+		ret = -ENODEV;
 		goto err_vendor_check;
 	}
 #else
@@ -1675,8 +1701,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	spi_set_drvdata(client, ts);
 
 	//---prepare for spi parameter---
-	if (ts->client->master->flags & SPI_MASTER_HALF_DUPLEX) {
-		NVT_ERR("Full duplex not supported by master\n");
+	if (ts->client->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
+		NVT_ERR("Full duplex not supported by controller\n");
 		ret = -EIO;
 		goto err_ckeck_full_duplex;
 	}
@@ -1709,6 +1735,14 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		NVT_ERR("parse dt error\n");
 		goto err_spi_setup;
 	}
+
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	ret = nvt_check_dt(client->dev.of_node);
+	if (ret) {
+		NVT_ERR("panel not ready yet, deferring probe\n");
+		goto err_spi_setup;
+	}
+#endif
 
 	//---config regulator---
 #if WAKEUP_GESTURE
@@ -1898,7 +1932,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	set_lcd_reset_gpio_keep_high(true);//(Only xiaomi C3J project && Only NT36672A)
 #endif
 
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 	ts->workqueue = create_singlethread_workqueue("nvt_ts_workqueue");
 	if (!ts->workqueue) {
 		NVT_ERR("create nvt_ts_workqueue fail");
@@ -1906,21 +1940,33 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_create_nvt_ts_workqueue_failed;
 	}
 	INIT_WORK(&ts->resume_work, nvt_ts_resume_work);
-#ifdef _MSM_DRM_NOTIFY_H_
-	ts->drm_notif.notifier_call = nvt_drm_notifier_callback;
-	ret = msm_drm_register_client(&ts->drm_notif);
-	if(ret) {
-		NVT_ERR("register drm_notifier failed. ret=%d\n", ret);
-		goto err_register_drm_notif_failed;
+	if (ts->active_panel) {
+		ts->notifier_cookie = panel_event_notifier_register(
+				PANEL_EVENT_NOTIFICATION_PRIMARY,
+				PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH,
+				ts->active_panel,
+				nvt_panel_notifier_callback, ts);
+		if (IS_ERR(ts->notifier_cookie)) {
+			ret = PTR_ERR(ts->notifier_cookie);
+			ts->notifier_cookie = NULL;
+			NVT_ERR("register panel_event_notifier failed. ret=%d\n", ret);
+			goto err_register_panel_notif_failed;
+		}
 	}
-#else
+#elif defined(CONFIG_FB)
+	ts->workqueue = create_singlethread_workqueue("nvt_ts_workqueue");
+	if (!ts->workqueue) {
+		NVT_ERR("create nvt_ts_workqueue fail");
+		ret = -ENOMEM;
+		goto err_create_nvt_ts_workqueue_failed;
+	}
+	INIT_WORK(&ts->resume_work, nvt_ts_resume_work);
 	ts->fb_notif.notifier_call = nvt_fb_notifier_callback;
 	ret = fb_register_client(&ts->fb_notif);
 	if(ret) {
 		NVT_ERR("register fb_notifier failed. ret=%d\n", ret);
 		goto err_register_fb_notif_failed;
 	}
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	ts->early_suspend.level = EARLY_SUSPEND_LEVEL_BLANK_SCREEN + 1;
 	ts->early_suspend.suspend = nvt_ts_early_suspend;
@@ -1944,23 +1990,22 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 
 	pm_runtime_enable(&ts->client->dev);
 
-	driver_ready = true;
-
 	return 0;
 
-#if defined(CONFIG_FB)
-err_create_nvt_ts_workqueue_failed:
-	if (ts->workqueue)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+err_register_panel_notif_failed:
+	if (ts->workqueue) {
 		destroy_workqueue(ts->workqueue);
-#ifdef _MSM_DRM_NOTIFY_H_
-	if (msm_drm_unregister_client(&ts->drm_notif))
-		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
-err_register_drm_notif_failed:
-#else
-	if (fb_unregister_client(&ts->fb_notif))
-		NVT_ERR("Error occurred while unregistering fb_notifier.\n");
+		ts->workqueue = NULL;
+	}
+err_create_nvt_ts_workqueue_failed:
+#elif defined(CONFIG_FB)
 err_register_fb_notif_failed:
-#endif
+	if (ts->workqueue) {
+		destroy_workqueue(ts->workqueue);
+		ts->workqueue = NULL;
+	}
+err_create_nvt_ts_workqueue_failed:
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts->early_suspend);
 err_register_early_suspend_failed:
@@ -2045,16 +2090,26 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 {
 	NVT_LOG("Removing driver...\n");
 
-#if defined(CONFIG_FB)
-	if (ts->workqueue)
+	pm_runtime_disable(&client->dev);
+
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (ts->notifier_cookie) {
+		panel_event_notifier_unregister(ts->notifier_cookie);
+		ts->notifier_cookie = NULL;
+	}
+	if (ts->workqueue) {
+		cancel_work_sync(&ts->resume_work);
 		destroy_workqueue(ts->workqueue);
-#ifdef _MSM_DRM_NOTIFY_H_
-	if (msm_drm_unregister_client(&ts->drm_notif))
-		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
-#else
+		ts->workqueue = NULL;
+	}
+#elif defined(CONFIG_FB)
 	if (fb_unregister_client(&ts->fb_notif))
 		NVT_ERR("Error occurred while unregistering fb_notifier.\n");
-#endif
+	if (ts->workqueue) {
+		cancel_work_sync(&ts->resume_work);
+		destroy_workqueue(ts->workqueue);
+		ts->workqueue = NULL;
+	}
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts->early_suspend);
 #endif
@@ -2128,16 +2183,24 @@ static void nvt_ts_shutdown(struct spi_device *client)
 
 	nvt_irq_enable(false);
 
-#if defined(CONFIG_FB)
-	if (ts->workqueue)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (ts->notifier_cookie) {
+		panel_event_notifier_unregister(ts->notifier_cookie);
+		ts->notifier_cookie = NULL;
+	}
+	if (ts->workqueue) {
+		cancel_work_sync(&ts->resume_work);
 		destroy_workqueue(ts->workqueue);
-#ifdef _MSM_DRM_NOTIFY_H_
-	if (msm_drm_unregister_client(&ts->drm_notif))
-		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
-#else
+		ts->workqueue = NULL;
+	}
+#elif defined(CONFIG_FB)
 	if (fb_unregister_client(&ts->fb_notif))
 		NVT_ERR("Error occurred while unregistering fb_notifier.\n");
-#endif
+	if (ts->workqueue) {
+		cancel_work_sync(&ts->resume_work);
+		destroy_workqueue(ts->workqueue);
+		ts->workqueue = NULL;
+	}
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts->early_suspend);
 #endif
@@ -2318,42 +2381,44 @@ static int32_t nvt_ts_resume(struct device *dev)
 	return 0;
 }
 
-#if defined(CONFIG_FB)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 static void nvt_ts_resume_work(struct work_struct *work)
 {
 	nvt_ts_resume(&ts->client->dev);
 }
-#ifdef _MSM_DRM_NOTIFY_H_
-static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
+
+static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *client_data)
 {
-	struct msm_drm_notifier *evdata = data;
-	int *blank;
-	struct nvt_ts_data *ts =
-		container_of(self, struct nvt_ts_data, drm_notif);
+	struct nvt_ts_data *ts_data = client_data;
 
-	if (!evdata || (evdata->id != 0))
-		return 0;
+	if (!notification || !ts_data)
+		return;
 
-	if (evdata->data && ts) {
-		blank = evdata->data;
-		if (event == MSM_DRM_EARLY_EVENT_BLANK) {
-			if (*blank == MSM_DRM_BLANK_POWERDOWN) {
-				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				cancel_work_sync(&ts->resume_work);
-				nvt_ts_suspend(&ts->client->dev);
-			}
-		} else if (event == MSM_DRM_EVENT_BLANK) {
-			if (*blank == MSM_DRM_BLANK_UNBLANK) {
-				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				//nvt_ts_resume(&ts->client->dev);
-				queue_work(ts->workqueue, &ts->resume_work);
-			}
+	switch (notification->notif_type) {
+	case DRM_PANEL_EVENT_BLANK:
+		if (notification->notif_data.early_trigger) {
+			NVT_LOG("panel blank early trigger\n");
+			cancel_work_sync(&ts_data->resume_work);
+			nvt_ts_suspend(&ts_data->client->dev);
 		}
+		break;
+	case DRM_PANEL_EVENT_UNBLANK:
+		if (!notification->notif_data.early_trigger) {
+			NVT_LOG("panel unblank\n");
+			queue_work(ts_data->workqueue, &ts_data->resume_work);
+		}
+		break;
+	default:
+		break;
 	}
-
-	return 0;
 }
-#else
+#elif defined(CONFIG_FB)
+static void nvt_ts_resume_work(struct work_struct *work)
+{
+	nvt_ts_resume(&ts->client->dev);
+}
+
 static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct fb_event *evdata = data;
@@ -2365,19 +2430,19 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 		blank = evdata->data;
 		if (*blank == FB_BLANK_POWERDOWN) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
+			cancel_work_sync(&ts->resume_work);
 			nvt_ts_suspend(&ts->client->dev);
 		}
 	} else if (evdata && evdata->data && event == FB_EVENT_BLANK) {
 		blank = evdata->data;
 		if (*blank == FB_BLANK_UNBLANK) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-			nvt_ts_resume(&ts->client->dev);
+			queue_work(ts->workqueue, &ts->resume_work);
 		}
 	}
 
 	return 0;
 }
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 /*******************************************************
 Description:
@@ -2388,7 +2453,7 @@ return:
 *******************************************************/
 static void nvt_ts_early_suspend(struct early_suspend *h)
 {
-	nvt_ts_suspend(ts->client, PMSG_SUSPEND);
+	nvt_ts_suspend(&ts->client->dev);
 }
 
 /*******************************************************
@@ -2400,7 +2465,7 @@ return:
 *******************************************************/
 static void nvt_ts_late_resume(struct early_suspend *h)
 {
-	nvt_ts_resume(ts->client);
+	nvt_ts_resume(&ts->client->dev);
 }
 #endif
 
@@ -2437,12 +2502,14 @@ static const struct spi_device_id nvt_ts_id[] = {
 	{ NVT_SPI_NAME, 0 },
 	{ }
 };
+MODULE_DEVICE_TABLE(spi, nvt_ts_id);
 
 #ifdef CONFIG_OF
-static struct of_device_id nvt_match_table[] = {
+static const struct of_device_id nvt_match_table[] = {
 	{ .compatible = "novatek,NVT-ts-spi",},
 	{ },
 };
+MODULE_DEVICE_TABLE(of, nvt_match_table);
 #endif
 
 static struct spi_driver nvt_spi_driver = {
@@ -2476,29 +2543,42 @@ static int32_t __init nvt_driver_init(void)
 	NVT_LOG("start\n");
 
 #ifdef CHECK_TOUCH_VENDOR
-	if (IS_ERR_OR_NULL(saved_command_line)){
-		NVT_ERR("saved_command_line ERROR!\n");
-		ret = -ENOMEM;
-		goto err_driver;
-	} else {
-		if (strstr(saved_command_line,"tianma") != NULL) {
-			touch_vendor_id = TP_VENDOR_TIANMA;
-			NVT_LOG("TP info: [Vendor]tianma [IC]nt36672a\n");
-		} else if (strstr(saved_command_line,"shenchao") != NULL) {
-			touch_vendor_id = TP_VENDOR_EBBG;
-			NVT_LOG("TP info: [Vendor]shenchao [IC]nt36672a\n");
+	{
+		const char *cmdline = NULL;
+		struct device_node *chosen = of_find_node_by_path("/chosen");
+
+		if (chosen) {
+			of_property_read_string(chosen, "bootargs", &cmdline);
+			of_node_put(chosen);
+		}
+#ifndef MODULE
+		if (!cmdline)
+			cmdline = saved_command_line;
+#endif
+		if (IS_ERR_OR_NULL(cmdline)) {
+			NVT_ERR("cmdline ERROR!\n");
+			ret = -ENOMEM;
+			goto err_driver;
 		} else {
-			touch_vendor_id = TP_VENDOR_UNKNOW;
-			NVT_ERR("Unknow Touch\n");
+			if (strstr(cmdline, "tianma") != NULL) {
+				touch_vendor_id = TP_VENDOR_TIANMA;
+				NVT_LOG("TP info: [Vendor]tianma [IC]nt36672a\n");
+			} else if (strstr(cmdline, "shenchao") != NULL) {
+				touch_vendor_id = TP_VENDOR_EBBG;
+				NVT_LOG("TP info: [Vendor]shenchao [IC]nt36672a\n");
+			} else {
+				touch_vendor_id = TP_VENDOR_UNKNOW;
+				NVT_ERR("Unknow Touch\n");
+				ret = -ENODEV;
+				goto err_driver;
+			}
+		}
+
+		if (strstr(cmdline, "androidboot.mode=charger") != NULL) {
+			NVT_LOG("androidboot.mode=charger, doesn't support touch in the charging mode!\n");
 			ret = -ENODEV;
 			goto err_driver;
 		}
-	}
-
-	if (strstr(saved_command_line, "androidboot.mode=charger") != NULL) {
-		NVT_LOG("androidboot.mode=charger, doesn't support touch in the charging mode!\n");
-		ret = -ENODEV;
-		goto err_driver;
 	}
 #endif
 

@@ -18,7 +18,9 @@
  */
 
 #include <linux/firmware.h>
+#include <linux/fs.h>
 #include <linux/gpio.h>
+#include <linux/ktime.h>
 
 #include "nt36xxx.h"
 
@@ -35,7 +37,7 @@
 #define NVT_DUMP_PARTITION_LEN  (1024)
 #define NVT_DUMP_PARTITION_PATH "/data/local/tmp"
 
-struct timeval start, end;
+static ktime_t start, end;
 const struct firmware *fw_entry = NULL;
 static size_t fw_need_write_size = 0;
 static uint8_t *fwbuf = NULL;
@@ -61,14 +63,14 @@ static int32_t nvt_get_fw_need_write_size(const struct firmware *fw_entry)
 	for (i = total_sectors_to_check; i > 0; i--) {
 		/* printk("current end flag address checked = 0x%X\n", i * FLASH_SECTOR_SIZE - NVT_FLASH_END_FLAG_LEN); */
 		/* check if there is end flag "NVT" at the end of this sector */
-		if (strncmp(&fw_entry->data[i * FLASH_SECTOR_SIZE - NVT_FLASH_END_FLAG_LEN], "NVT", NVT_FLASH_END_FLAG_LEN) == 0) {
+		if (strncmp((const char *)&fw_entry->data[i * FLASH_SECTOR_SIZE - NVT_FLASH_END_FLAG_LEN], "NVT", NVT_FLASH_END_FLAG_LEN) == 0) {
 			fw_need_write_size = i * FLASH_SECTOR_SIZE;
 			NVT_LOG("fw_need_write_size = %zu(0x%zx), NVT end flag\n", fw_need_write_size, fw_need_write_size);
 			return 0;
 		}
 
 		/* check if there is end flag "MOD" at the end of this sector */
-		if (strncmp(&fw_entry->data[i * FLASH_SECTOR_SIZE - NVT_FLASH_END_FLAG_LEN], "MOD", NVT_FLASH_END_FLAG_LEN) == 0) {
+		if (strncmp((const char *)&fw_entry->data[i * FLASH_SECTOR_SIZE - NVT_FLASH_END_FLAG_LEN], "MOD", NVT_FLASH_END_FLAG_LEN) == 0) {
 			fw_need_write_size = i * FLASH_SECTOR_SIZE;
 			NVT_LOG("fw_need_write_size = %zu(0x%zx), MOD end flag\n", fw_need_write_size, fw_need_write_size);
 			return 0;
@@ -374,7 +376,6 @@ static int32_t nvt_read_ram_and_save_file(uint32_t addr, uint16_t len, char *nam
 	uint8_t *fbufp = NULL;
 	int32_t ret = 0;
 	struct file *fp = NULL;
-	mm_segment_t org_fs;
 
 	sprintf(file, "%s/dump_%s.bin", NVT_DUMP_PARTITION_PATH, name);
 	NVT_LOG("Dump [%s] from 0x%08X to 0x%08X\n", file, addr, addr+len);
@@ -386,8 +387,6 @@ static int32_t nvt_read_ram_and_save_file(uint32_t addr, uint16_t len, char *nam
 		goto alloc_buf_fail;
 	}
 
-	org_fs = get_fs();
-	set_fs(KERNEL_DS);
 	fp = filp_open(file, O_RDWR | O_CREAT, 0644);
 	if (fp == NULL || IS_ERR(fp)) {
 		ret = -ENOMEM;
@@ -403,7 +402,7 @@ static int32_t nvt_read_ram_and_save_file(uint32_t addr, uint16_t len, char *nam
 	CTP_SPI_READ(ts->client, fbufp, len+1);
 
 	/* Write to file */
-	ret = vfs_write(fp, (char __user *)fbufp+1, len, &file_offset);
+	ret = kernel_write(fp, fbufp + 1, len, &file_offset);
 	if (ret != len) {
 		NVT_ERR("write file failed\n");
 		goto open_file_fail;
@@ -412,7 +411,6 @@ static int32_t nvt_read_ram_and_save_file(uint32_t addr, uint16_t len, char *nam
 	}
 
 open_file_fail:
-	set_fs(org_fs);
 	if (!IS_ERR_OR_NULL(fp)) {
 		filp_close(fp, NULL);
 		fp = NULL;
@@ -446,7 +444,7 @@ static int32_t nvt_dump_partition(void)
 	int32_t ret = 0;
 
 	if (NVT_DUMP_PARTITION_LEN >= sizeof(ts->rbuf)) {
-		NVT_ERR("dump len %d is larger than buffer size %ld\n",
+		NVT_ERR("dump len %d is larger than buffer size %zu\n",
 				NVT_DUMP_PARTITION_LEN, sizeof(ts->rbuf));
 		return -EINVAL;
 	} else if (NVT_DUMP_PARTITION_LEN >= NVT_TRANSFER_LEN) {
@@ -564,7 +562,6 @@ return:
 static int32_t nvt_write_firmware(const u8 *fwdata, size_t fwsize)
 {
 	uint32_t list = 0;
-	char *name;
 	uint32_t BIN_addr, SRAM_addr, size;
 	int32_t ret = 0;
 
@@ -575,7 +572,6 @@ static int32_t nvt_write_firmware(const u8 *fwdata, size_t fwsize)
 		SRAM_addr = bin_map[list].SRAM_addr;
 		size = bin_map[list].size;
 		BIN_addr = bin_map[list].BIN_addr;
-		name = bin_map[list].name;
 
 //		NVT_LOG("[%d][%s] SRAM (0x%08X), SIZE (0x%08X), BIN (0x%08X)\n",
 //				list, name, SRAM_addr, size, BIN_addr);
@@ -736,7 +732,7 @@ static int32_t nvt_download_firmware_hw_crc(void)
 	uint8_t retry = 0;
 	int32_t ret = 0;
 
-	do_gettimeofday(&start);
+	start = ktime_get();
 
 	while (1) {
 		/* bootloader reset to reset MCU */
@@ -784,7 +780,7 @@ fail:
 		}
 	}
 
-	do_gettimeofday(&end);
+	end = ktime_get();
 
 	return ret;
 }
@@ -802,7 +798,7 @@ static int32_t nvt_download_firmware(void)
 	uint8_t retry = 0;
 	int32_t ret = 0;
 
-	do_gettimeofday(&start);
+	start = ktime_get();
 
 	while (1) {
 		/*
@@ -863,7 +859,7 @@ fail:
 		}
 	}
 
-	do_gettimeofday(&end);
+	end = ktime_get();
 
 	return ret;
 }
@@ -903,8 +899,8 @@ int32_t nvt_update_firmware(char *firmware_name)
 		goto download_fail;
 	}
 
-	NVT_LOG("Update firmware success! <%ld us>\n",
-			(end.tv_sec - start.tv_sec)*1000000L + (end.tv_usec - start.tv_usec));
+	NVT_LOG("Update firmware success! <%lld us>\n",
+			ktime_us_delta(end, start));
 
 	/* Get FW Info */
 	ret = nvt_get_fw_info();
