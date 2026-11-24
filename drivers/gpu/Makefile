@@ -6,3 +6,8 @@ obj-$(CONFIG_TEGRA_HOST1X)	+= host1x/
 obj-y			+= drm/ vga/
 obj-$(CONFIG_IMX_IPUV3_CORE)	+= ipu-v3/
 obj-$(CONFIG_TRACE_GPU_MEM)		+= trace/
+# Expected by techpack/graphics Kbuild for built-in compilation.
+export ANDROID_BUILD_TOP := $(srctree)
+export KERNEL_SRC := $(srctree)
+export KGSL_PATH := $(srctree)/techpack/graphics
+obj-$(CONFIG_QCOM_KGSL)		+= ../../techpack/graphics/
