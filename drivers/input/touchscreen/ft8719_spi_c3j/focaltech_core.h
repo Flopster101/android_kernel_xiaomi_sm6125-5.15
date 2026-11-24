@@ -204,6 +204,7 @@ struct fts_ts_data {
 #if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
     struct drm_panel *active_panel;
     void *notifier_cookie;
+    struct delayed_work panel_reg_work;
 #elif defined(CONFIG_FB)
     struct notifier_block fb_notif;
 #elif defined(CONFIG_HAS_EARLYSUSPEND)

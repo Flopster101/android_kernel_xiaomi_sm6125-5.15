@@ -1304,7 +1304,36 @@ static int fts_check_dt(struct device_node *np, struct fts_ts_data *ts_data)
 		}
 	}
 
-	return -EPROBE_DEFER;
+	return 0;
+}
+
+static void fts_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *client_data);
+
+static void fts_panel_reg_work_func(struct work_struct *work)
+{
+	struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
+						  panel_reg_work.work);
+
+	if (fts_check_dt(ts_data->dev->of_node, ts_data))
+		return;
+
+	if (!ts_data->active_panel) {
+		schedule_delayed_work(&ts_data->panel_reg_work,
+				      msecs_to_jiffies(100));
+		return;
+	}
+
+	ts_data->notifier_cookie = panel_event_notifier_register(
+			PANEL_EVENT_NOTIFICATION_PRIMARY,
+			PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH,
+			ts_data->active_panel,
+			fts_panel_notifier_callback, ts_data);
+	if (IS_ERR(ts_data->notifier_cookie)) {
+		FTS_ERROR("Unable to register panel_event_notifier: %ld",
+			  PTR_ERR(ts_data->notifier_cookie));
+		ts_data->notifier_cookie = NULL;
+	}
 }
 
 static void fts_resume_work(struct work_struct *work)
@@ -1555,11 +1584,8 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 			FTS_ERROR("device-tree parse fail");
 #if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 		ret = fts_check_dt(ts_data->dev->of_node, ts_data);
-		if (ret) {
-			FTS_ERROR("panel not ready yet, deferring probe");
-			kfree_safe(ts_data->pdata);
-			return ret;
-		}
+		if (ret)
+			FTS_ERROR("device-tree panel lookup fail");
 #endif
 	} else {
 		if (ts_data->dev->platform_data) {
@@ -1694,7 +1720,11 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 	if (ts_data->ts_workqueue) {
 		INIT_WORK(&ts_data->resume_work, fts_resume_work);
 	}
-	if (ts_data->active_panel) {
+	INIT_DELAYED_WORK(&ts_data->panel_reg_work, fts_panel_reg_work_func);
+	if (!ts_data->active_panel) {
+		schedule_delayed_work(&ts_data->panel_reg_work,
+				      msecs_to_jiffies(100));
+	} else {
 		ts_data->notifier_cookie = panel_event_notifier_register(
 				PANEL_EVENT_NOTIFICATION_PRIMARY,
 				PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH,
@@ -1791,6 +1821,7 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 	pm_runtime_disable(ts_data->dev);
 
 #if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	cancel_delayed_work_sync(&ts_data->panel_reg_work);
 	if (ts_data->notifier_cookie) {
 		panel_event_notifier_unregister(ts_data->notifier_cookie);
 		ts_data->notifier_cookie = NULL;
