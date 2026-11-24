@@ -1437,18 +1437,27 @@ static int32_t fts_ts_get_regulator(bool get)
 		}
 	}
 
-	ts_data->pwr_lab = regulator_get(ts_data->dev, "touch_lab");
-	if (IS_ERR_OR_NULL(ts_data->pwr_lab)) {
+	/* Panel LCDB rails are owned by the display driver. */
+	ts_data->pwr_lab = regulator_get_optional(ts_data->dev, "touch_lab");
+	if (IS_ERR(ts_data->pwr_lab)) {
 		ret = PTR_ERR(ts_data->pwr_lab);
-		FTS_ERROR("Failed to get lab regulator");
-		goto put_regulator;
+		if (ret == -ENODEV) {
+			ts_data->pwr_lab = NULL;
+		} else {
+			FTS_ERROR("Failed to get lab regulator");
+			goto put_regulator;
+		}
 	}
 
-	ts_data->pwr_ibb = regulator_get(ts_data->dev, "touch_ibb");
-	if (IS_ERR_OR_NULL(ts_data->pwr_ibb)) {
+	ts_data->pwr_ibb = regulator_get_optional(ts_data->dev, "touch_ibb");
+	if (IS_ERR(ts_data->pwr_ibb)) {
 		ret = PTR_ERR(ts_data->pwr_ibb);
-		FTS_ERROR("Failed to get ibb regulator");
-		goto put_regulator;
+		if (ret == -ENODEV) {
+			ts_data->pwr_ibb = NULL;
+		} else {
+			FTS_ERROR("Failed to get ibb regulator");
+			goto put_regulator;
+		}
 	}
 
 	return 0;
@@ -1494,7 +1503,7 @@ int32_t fts_ts_enable_regulator(bool en)
 		}
 	}
 
-	if (ts_data->pwr_lab) {
+	if (!IS_ERR_OR_NULL(ts_data->pwr_lab)) {
 		ret = regulator_enable(ts_data->pwr_lab);
 		if (ret < 0) {
 			FTS_ERROR("Failed to enable lab regulator");
@@ -1502,7 +1511,7 @@ int32_t fts_ts_enable_regulator(bool en)
 		}
 	}
 
-	if (ts_data->pwr_ibb) {
+	if (!IS_ERR_OR_NULL(ts_data->pwr_ibb)) {
 		ret = regulator_enable(ts_data->pwr_ibb);
 		if (ret < 0) {
 			FTS_ERROR("Failed to enable ibb regulator");
@@ -1513,11 +1522,11 @@ int32_t fts_ts_enable_regulator(bool en)
 	return 0;
 
 disable_ibb_regulator:
-	if (ts_data->pwr_ibb)
+	if (!IS_ERR_OR_NULL(ts_data->pwr_ibb))
 		regulator_disable(ts_data->pwr_ibb);
 
 disable_lab_regulator:
-	if (ts_data->pwr_lab)
+	if (!IS_ERR_OR_NULL(ts_data->pwr_lab))
 		regulator_disable(ts_data->pwr_lab);
 
 disable_vdd_regulator:
