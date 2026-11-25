@@ -95,9 +95,7 @@ static void nvt_ts_late_resume(struct early_suspend *h);
 #endif
 
 #if WAKEUP_GESTURE
-void __weak set_lcd_reset_gpio_keep_high(bool en)
-{
-}
+extern void set_lcd_reset_gpio_keep_high(bool en);
 static int32_t nvt_ts_enable_regulator(bool en);
 #endif
 
