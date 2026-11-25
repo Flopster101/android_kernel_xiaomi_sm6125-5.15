@@ -1115,6 +1115,16 @@ config QTI_CRYPTO_TZ
 	 programmed and managed through SCM calls to TZ where ICE driver
 	 will configure keys.
 
+config QTI_CRYPTO_TZ_LEGACY_SCM
+	bool "Fallback to legacy ICE SCM calls in crypto-qti-tz"
+	depends on QTI_CRYPTO_TZ
+	default n
+	help
+	  Fall back to legacy qcom_scm_ice_set_key (0x04) and
+	  qcom_scm_ice_invalidate_key (0x03) SCM calls when
+	  qcom_scm_config_set_ice_key (0x05) or qcom_scm_clear_ice_key (0x06)
+	  fail on older TrustZone firmware.
+
 config QTI_CRYPTO_FDE
 	tristate "Enable common crypto functionality used for FDE"
 	depends on QTI_CRYPTO_COMMON

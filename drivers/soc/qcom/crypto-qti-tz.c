@@ -42,6 +42,12 @@ int crypto_qti_program_key(const struct ice_mmio_data *mmio_data,
 	err = qcom_scm_config_set_ice_key(slot, shm.paddr, key->size,
 						ICE_CIPHER_MODE_XTS_256,
 						data_unit_mask, storage_type);
+#ifdef CONFIG_QTI_CRYPTO_TZ_LEGACY_SCM
+	if (err)
+		err = qcom_scm_ice_set_key(slot, key_new.bytes, key->size,
+					   QCOM_SCM_ICE_CIPHER_AES_256_XTS,
+					   data_unit_mask);
+#endif
 
 	if (err)
 		pr_err("%s:SCM call Error: 0x%x slot %d\n",
@@ -60,6 +66,10 @@ int crypto_qti_invalidate_key(const struct ice_mmio_data *mmio_data,
 	int err = 0;
 
 	err = qcom_scm_clear_ice_key(slot, storage_type);
+#ifdef CONFIG_QTI_CRYPTO_TZ_LEGACY_SCM
+	if (err)
+		err = qcom_scm_ice_invalidate_key(slot);
+#endif
 
 	if (err)
 		pr_err("%s:SCM call Error: 0x%x\n", __func__, err);
