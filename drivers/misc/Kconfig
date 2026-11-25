@@ -478,6 +478,14 @@ config HISI_HIKEY_USB
 	  switching between the dual-role USB-C port and the USB-A host ports
 	  using only one USB controller.
 
+config QSEECOM
+	bool "QTI Secure Execution Environment Communicator driver"
+	depends on QCOM_SCM && OF
+	select QTEE_SHM_BRIDGE
+	help
+	  Provides the userspace interface to the QTI Secure Execution
+	  Environment. Recovery keymaster and gatekeeper need this driver.
+
 config QSEECOM_PROXY
 	tristate "To enable qseecom proxy driver for kernel client"
 	help
