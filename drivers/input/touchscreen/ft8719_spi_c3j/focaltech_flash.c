@@ -856,6 +856,7 @@ int fts_fwupg_init(struct fts_ts_data *ts_data)
 	fwupgrade->ts_data = ts_data;
 	INIT_WORK(&ts_data->fwupg_work, fts_fwupg_work);
 	queue_work(ts_data->ts_workqueue, &ts_data->fwupg_work);
+	flush_work(&ts_data->fwupg_work);
 
 	return 0;
 }
