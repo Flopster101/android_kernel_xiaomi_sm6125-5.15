@@ -1349,6 +1349,22 @@ static void fts_resume_work(struct work_struct *work)
 	fts_ts_resume(ts_data->dev);
 }
 
+static void fts_panel_reinit_work(struct work_struct *work)
+{
+	struct fts_ts_data *ts_data = container_of(to_delayed_work(work),
+						  struct fts_ts_data,
+						  panel_reinit_work);
+
+	if (ts_data->suspended || ts_data->fw_loading)
+		return;
+
+	fts_irq_disable();
+	fts_reset_proc(200);
+	fts_release_all_finger();
+	fts_tp_state_recovery(ts_data);
+	fts_irq_enable();
+}
+
 static void fts_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		struct panel_event_notification *notification, void *client_data)
 {
@@ -1362,6 +1378,12 @@ static void fts_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		if (!notification->notif_data.early_trigger) {
 			FTS_INFO("panel unblank");
 			queue_work(ts_data->ts_workqueue, &ts_data->resume_work);
+			if (!ts_data->panel_reinit_done) {
+				ts_data->panel_reinit_done = true;
+				queue_delayed_work(ts_data->ts_workqueue,
+						   &ts_data->panel_reinit_work,
+						   msecs_to_jiffies(2000));
+			}
 		}
 		break;
 	case DRM_PANEL_EVENT_BLANK:
@@ -1731,6 +1753,7 @@ static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
 		INIT_WORK(&ts_data->resume_work, fts_resume_work);
 	}
 	INIT_DELAYED_WORK(&ts_data->panel_reg_work, fts_panel_reg_work_func);
+	INIT_DELAYED_WORK(&ts_data->panel_reinit_work, fts_panel_reinit_work);
 	if (!ts_data->active_panel) {
 		schedule_delayed_work(&ts_data->panel_reg_work,
 				      msecs_to_jiffies(100));
@@ -1850,6 +1873,7 @@ static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
 	input_unregister_device(ts_data->input_dev);
 
 	if (ts_data->ts_workqueue) {
+		cancel_delayed_work_sync(&ts_data->panel_reinit_work);
 		cancel_work_sync(&ts_data->resume_work);
 		destroy_workqueue(ts_data->ts_workqueue);
 	}

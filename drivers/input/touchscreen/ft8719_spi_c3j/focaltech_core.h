@@ -207,6 +207,8 @@ struct fts_ts_data {
     struct drm_panel *active_panel;
     void *notifier_cookie;
     struct delayed_work panel_reg_work;
+    bool panel_reinit_done;
+    struct delayed_work panel_reinit_work;
 #elif defined(CONFIG_FB)
     struct notifier_block fb_notif;
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
