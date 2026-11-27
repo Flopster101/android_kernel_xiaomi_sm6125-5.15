@@ -1372,6 +1372,15 @@ config BLK_DEV_INITRD
 
 if BLK_DEV_INITRD
 
+config INIT_SKIP_INITRAMFS
+	bool "Support skip_initramfs kernel parameter for legacy SAR boot"
+	help
+	  Honor the skip_initramfs command-line parameter passed by legacy
+	  Android system-as-root bootloaders, skipping initramfs unpacking
+	  and mounting the system partition directly as rootfs.
+
+	  Leave disabled for two-stage init ROMs that boot from ramdisk.
+
 source "usr/Kconfig"
 
 endif

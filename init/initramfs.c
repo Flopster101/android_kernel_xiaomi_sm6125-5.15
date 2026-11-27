@@ -17,6 +17,10 @@
 #include <linux/init_syscalls.h>
 #include <linux/umh.h>
 
+#ifdef CONFIG_INIT_SKIP_INITRAMFS
+int __init default_rootfs(void);
+#endif
+
 static ssize_t __init xwrite(struct file *file, const char *p, size_t count,
 		loff_t *pos)
 {
@@ -683,10 +687,33 @@ static void __init populate_initrd_image(char *err)
 }
 #endif /* CONFIG_BLK_DEV_RAM */
 
+#ifdef CONFIG_INIT_SKIP_INITRAMFS
+static int __initdata do_skip_initramfs;
+
+static int __init skip_initramfs_param(char *str)
+{
+	if (*str)
+		return 0;
+
+	do_skip_initramfs = 1;
+	return 1;
+}
+__setup("skip_initramfs", skip_initramfs_param);
+#endif
+
 static void __init do_populate_rootfs(void *unused, async_cookie_t cookie)
 {
+	char *err;
+
+#ifdef CONFIG_INIT_SKIP_INITRAMFS
+	if (do_skip_initramfs) {
+		default_rootfs();
+		goto done;
+	}
+#endif
+
 	/* Load the built in initramfs */
-	char *err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
+	err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
 	if (err)
 		panic_show_mem("%s", err); /* Failed to decompress INTERNAL initramfs */
 
