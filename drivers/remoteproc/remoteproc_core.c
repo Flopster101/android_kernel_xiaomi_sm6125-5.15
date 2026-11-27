@@ -1804,6 +1804,11 @@ disable_iommu:
 	return ret;
 }
 
+#define RPROC_AUTO_BOOT_RETRIES 90
+#define RPROC_AUTO_BOOT_RETRY_DELAY HZ
+
+static void rproc_auto_boot_retry_work(struct work_struct *work);
+
 /*
  * take a firmware and boot it up.
  *
@@ -1816,6 +1821,14 @@ static void rproc_auto_boot_callback(const struct firmware *fw, void *context)
 {
 	struct rproc *rproc = context;
 
+	if (!fw) {
+		if (rproc->auto_boot_retries++ < RPROC_AUTO_BOOT_RETRIES)
+			mod_delayed_work(system_wq, &rproc->auto_boot_retry_work,
+					 RPROC_AUTO_BOOT_RETRY_DELAY);
+		return;
+	}
+
+	rproc->auto_boot_retries = 0;
 	rproc_boot(rproc);
 
 	release_firmware(fw);
@@ -1845,6 +1858,15 @@ static int rproc_trigger_auto_boot(struct rproc *rproc)
 		dev_err(&rproc->dev, "request_firmware_nowait err: %d\n", ret);
 
 	return ret;
+}
+
+static void rproc_auto_boot_retry_work(struct work_struct *work)
+{
+	struct rproc *rproc = container_of(to_delayed_work(work), struct rproc,
+					   auto_boot_retry_work);
+
+	if (rproc->state != RPROC_DELETED)
+		rproc_trigger_auto_boot(rproc);
 }
 
 static int rproc_stop(struct rproc *rproc, bool crashed)
@@ -2564,6 +2586,8 @@ struct rproc *rproc_alloc(struct device *dev, const char *name,
 
 	rproc->priv = &rproc[1];
 	rproc->auto_boot = true;
+	INIT_DELAYED_WORK(&rproc->auto_boot_retry_work,
+			  rproc_auto_boot_retry_work);
 	rproc->elf_class = ELFCLASSNONE;
 	rproc->elf_machine = EM_NONE;
 
@@ -2666,6 +2690,8 @@ int rproc_del(struct rproc *rproc)
 {
 	if (!rproc)
 		return -EINVAL;
+
+	cancel_delayed_work_sync(&rproc->auto_boot_retry_work);
 
 	/* TODO: make sure this works with rproc->power > 1 */
 	rproc_shutdown(rproc);
