@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/*
- * Legacy msm_subsys bus for vendor daemons that enumerate subsystems
- * through /sys/bus/msm_subsys. Every entry is backed by a remoteproc,
- * which provides the reported state.
- */
+/* Legacy msm_subsys bus and /dev/subsys_<name> nodes backed by remoteproc. */
 
+#include <linux/cdev.h>
 #include <linux/device.h>
+#include <linux/fs.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -18,6 +16,9 @@ struct msm_subsys_dev {
 	struct device dev;
 	struct rproc *rproc;
 	const char *name;
+	struct cdev cdev;
+	dev_t devno;
+	bool char_added;
 };
 
 static ssize_t name_show(struct device *dev,
@@ -67,6 +68,74 @@ static struct attribute *msm_subsys_attrs[] = {
 	NULL,
 };
 ATTRIBUTE_GROUPS(msm_subsys);
+
+/*
+ * Opening the node boots the remote and closing it stops it again, the way
+ * subsystem_get()/subsystem_put() behaved. Both are refcounted by remoteproc.
+ */
+static int msm_subsys_cdev_open(struct inode *inode, struct file *file)
+{
+	struct msm_subsys_dev *subsys = container_of(inode->i_cdev,
+					struct msm_subsys_dev, cdev);
+
+	if (!subsys->rproc)
+		return -ENODEV;
+
+	file->private_data = subsys;
+
+	return rproc_boot(subsys->rproc);
+}
+
+static int msm_subsys_cdev_release(struct inode *inode, struct file *file)
+{
+	struct msm_subsys_dev *subsys = file->private_data;
+
+	rproc_shutdown(subsys->rproc);
+
+	return 0;
+}
+
+static const struct file_operations msm_subsys_cdev_fops = {
+	.owner = THIS_MODULE,
+	.open = msm_subsys_cdev_open,
+	.release = msm_subsys_cdev_release,
+};
+
+static dev_t msm_subsys_devt;
+static struct class *msm_subsys_class;
+
+static int msm_subsys_char_add(struct msm_subsys_dev *subsys, dev_t devno)
+{
+	struct device *char_dev;
+
+	subsys->devno = devno;
+	cdev_init(&subsys->cdev, &msm_subsys_cdev_fops);
+	subsys->cdev.owner = THIS_MODULE;
+
+	if (cdev_add(&subsys->cdev, devno, 1))
+		return -ENODEV;
+
+	char_dev = device_create(msm_subsys_class, NULL, devno, NULL,
+				 "subsys_%s", subsys->name);
+	if (IS_ERR(char_dev)) {
+		cdev_del(&subsys->cdev);
+		return PTR_ERR(char_dev);
+	}
+
+	subsys->char_added = true;
+
+	return 0;
+}
+
+static void msm_subsys_char_del(struct msm_subsys_dev *subsys)
+{
+	if (!subsys->char_added)
+		return;
+
+	device_destroy(msm_subsys_class, subsys->devno);
+	cdev_del(&subsys->cdev);
+	subsys->char_added = false;
+}
 
 static void msm_subsys_dev_release(struct device *dev)
 {
@@ -135,6 +204,11 @@ static int msm_subsys_compat_probe(struct platform_device *pdev)
 			goto err;
 		}
 		created = i + 1;
+
+		ret = msm_subsys_char_add(subsys[i],
+					  MKDEV(MAJOR(msm_subsys_devt), i));
+		if (ret)
+			goto err;
 	}
 
 	return 0;
@@ -143,10 +217,12 @@ err:
 	for (i = 0; i < count; i++) {
 		if (!subsys[i])
 			continue;
-		if (i < created)
+		if (i < created) {
+			msm_subsys_char_del(subsys[i]);
 			device_unregister(&subsys[i]->dev);
-		else
+		} else {
 			msm_subsys_dev_release(&subsys[i]->dev);
+		}
 	}
 
 	return ret;
@@ -154,8 +230,11 @@ err:
 
 static int msm_subsys_unregister_child(struct device *dev, void *data)
 {
-	if (dev->bus == &msm_subsys_bus)
-		device_unregister(dev);
+	if (dev->bus != &msm_subsys_bus)
+		return 0;
+
+	msm_subsys_char_del(container_of(dev, struct msm_subsys_dev, dev));
+	device_unregister(dev);
 
 	return 0;
 }
@@ -185,13 +264,33 @@ static int __init msm_subsys_compat_init(void)
 {
 	int ret;
 
-	ret = bus_register(&msm_subsys_bus);
+	ret = alloc_chrdev_region(&msm_subsys_devt, 0, SUBSYS_NAME_MAX,
+				  "subsys");
 	if (ret)
 		return ret;
 
+	msm_subsys_class = class_create(THIS_MODULE, "subsys");
+	if (IS_ERR(msm_subsys_class)) {
+		ret = PTR_ERR(msm_subsys_class);
+		goto err_chrdev;
+	}
+
+	ret = bus_register(&msm_subsys_bus);
+	if (ret)
+		goto err_class;
+
 	ret = platform_driver_register(&msm_subsys_compat_driver);
 	if (ret)
-		bus_unregister(&msm_subsys_bus);
+		goto err_bus;
+
+	return 0;
+
+err_bus:
+	bus_unregister(&msm_subsys_bus);
+err_class:
+	class_destroy(msm_subsys_class);
+err_chrdev:
+	unregister_chrdev_region(msm_subsys_devt, SUBSYS_NAME_MAX);
 
 	return ret;
 }
@@ -201,8 +300,10 @@ static void __exit msm_subsys_compat_exit(void)
 {
 	platform_driver_unregister(&msm_subsys_compat_driver);
 	bus_unregister(&msm_subsys_bus);
+	class_destroy(msm_subsys_class);
+	unregister_chrdev_region(msm_subsys_devt, SUBSYS_NAME_MAX);
 }
 module_exit(msm_subsys_compat_exit);
 
-MODULE_DESCRIPTION("Legacy msm_subsys bus backed by remoteproc");
+MODULE_DESCRIPTION("Legacy msm_subsys bus and char nodes backed by remoteproc");
 MODULE_LICENSE("GPL v2");
