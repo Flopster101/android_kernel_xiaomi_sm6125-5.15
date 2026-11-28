@@ -2231,6 +2231,7 @@ static const struct adsp_data trinket_modem_resource = {
 	.free_after_auth_reset = true,
 	.minidump_id = 3,
 	.has_xo_clk = true,
+	.auto_boot = true,
 	.uses_elf64 = true,
 	.ssr_name = "mpss",
 	.sysmon_name = "modem",
