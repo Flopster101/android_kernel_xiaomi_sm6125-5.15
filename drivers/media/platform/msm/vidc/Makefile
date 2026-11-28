@@ -16,7 +16,10 @@ msm-vidc-objs := msm_v4l2_vidc.o \
                                 hfi_packetization.o \
                                 vidc_hfi.o \
                                 venus_boot.o \
-                                msm_vidc_clocks.o
+                                msm_vidc_clocks.o \
+                                scm-shim.o \
+                                msm-bus-shim.o \
+                                ion-shim.o
 
 obj-$(CONFIG_MSM_VIDC_V4L2) := msm-vidc.o
 
