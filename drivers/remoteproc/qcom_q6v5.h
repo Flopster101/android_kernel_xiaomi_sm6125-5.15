@@ -37,6 +37,7 @@ struct qcom_q6v5 {
 	struct rproc_subdev *ssr_subdev;
 
 	struct work_struct crash_handler;
+	struct work_struct stop_work;
 
 	bool handover_issued;
 
@@ -50,6 +51,10 @@ struct qcom_q6v5 {
 	void (*handover)(struct qcom_q6v5 *q6v5);
 	unsigned long long seq;
 	unsigned long long crash_seq;
+
+	unsigned int crash_count;
+	unsigned long crash_last;
+	unsigned long running_since;
 };
 
 int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,

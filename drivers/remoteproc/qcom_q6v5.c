@@ -33,6 +33,7 @@ int qcom_q6v5_prepare(struct qcom_q6v5 *q6v5)
 	reinit_completion(&q6v5->stop_done);
 
 	q6v5->running = true;
+	q6v5->running_since = jiffies;
 	q6v5->handover_issued = false;
 
 	enable_irq(q6v5->handover_irq);
@@ -60,6 +61,21 @@ void qcom_q6v5_register_ssr_subdev(struct qcom_q6v5 *q6v5, struct rproc_subdev *
 	q6v5->ssr_subdev = ssr_subdev;
 }
 EXPORT_SYMBOL(qcom_q6v5_register_ssr_subdev);
+
+/*
+ * A remote that keeps faulting must be collapsed, not left powered: a halted
+ * but powered remote still holds the SoC's shared resources.
+ */
+static void qcom_q6v5_stop_work(struct work_struct *work)
+{
+	struct qcom_q6v5 *q6v5 = container_of(work, struct qcom_q6v5, stop_work);
+
+	if (q6v5->rproc->state != RPROC_RUNNING)
+		return;
+
+	rproc_shutdown(q6v5->rproc);
+	dev_info(q6v5->dev, "faulting remote shut down\n");
+}
 
 static void qcom_q6v5_crash_handler_work(struct work_struct *work)
 {
@@ -89,6 +105,34 @@ static void qcom_q6v5_crash_handler_work(struct work_struct *work)
 	 */
 	msleep(100);
 	panic("Panicking, remoteproc %s crashed\n", q6v5->rproc->name);
+}
+
+#define Q6V5_CRASH_LOOP_LIMIT	1
+#define Q6V5_CRASH_LOOP_MS	30000
+#define Q6V5_HEALTHY_MS		60000
+
+static bool q6v5_recovery_allowed(struct qcom_q6v5 *q6v5)
+{
+	/* A remote that ran for a while is not stuck booting. */
+	if (time_after(jiffies,
+		       q6v5->running_since + msecs_to_jiffies(Q6V5_HEALTHY_MS)))
+		q6v5->crash_count = 0;
+
+	if (time_after(jiffies, q6v5->crash_last +
+		       msecs_to_jiffies(Q6V5_CRASH_LOOP_MS)))
+		q6v5->crash_count = 0;
+
+	q6v5->crash_last = jiffies;
+
+	if (++q6v5->crash_count > Q6V5_CRASH_LOOP_LIMIT) {
+		dev_err(q6v5->dev,
+			"%u crashes in %d ms, shutting the remote down\n",
+			q6v5->crash_count, Q6V5_CRASH_LOOP_MS);
+		schedule_work(&q6v5->stop_work);
+		return false;
+	}
+
+	return true;
 }
 
 static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
@@ -121,7 +165,7 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 
 	if (q6v5->rproc->recovery_disabled) {
 		schedule_work(&q6v5->crash_handler);
-	} else {
+	} else if (q6v5_recovery_allowed(q6v5)) {
 		if (q6v5->ssr_subdev)
 			qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
 
@@ -157,7 +201,7 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 		"enabled and kick reovery process");
 	if (q6v5->rproc->recovery_disabled) {
 		schedule_work(&q6v5->crash_handler);
-	} else {
+	} else if (q6v5_recovery_allowed(q6v5)) {
 		if (q6v5->ssr_subdev)
 			qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
 
@@ -392,6 +436,7 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	}
 
 	INIT_WORK(&q6v5->crash_handler, qcom_q6v5_crash_handler_work);
+	INIT_WORK(&q6v5->stop_work, qcom_q6v5_stop_work);
 
 	return 0;
 }
