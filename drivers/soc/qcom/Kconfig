@@ -1512,4 +1512,13 @@ config QCOM_SECURE_HIBERNATION
 	  pages at the kernel.
 	  If not sure, say N.
 
+config MSM_SUBSYS_COMPAT
+	tristate "Legacy msm_subsys sysfs bus"
+	depends on ARCH_QCOM
+	depends on REMOTEPROC
+	help
+	  Expose the legacy /sys/bus/msm_subsys hierarchy, backed by the
+	  remoteproc that owns each subsystem. Vendor daemons enumerate
+	  subsystems through it and expect the SOC states.
+
 endmenu
