@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# RMNET vendor (rmnet_core/rmnet_ctl) configuration
+#
+
+config RMNET_CORE
+	bool "RMNET core driver"
+	depends on NET
+	help
+	  Qualcomm rmnet driver, the data path the modem and IPA expect.
+
+config RMNET_CTL
+	bool "RMNET control device"
+	depends on RMNET_CORE
+	help
+	  The /dev/rmnet_ctrl interface used by netmgrd.
