@@ -1176,7 +1176,8 @@ static int adsp_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
-	rproc->recovery_disabled = true;
+	rproc->recovery_disabled =
+		of_property_read_bool(pdev->dev.of_node, "qcom,recovery-disabled");
 	rproc->auto_boot = desc->auto_boot;
 	if (desc->uses_elf64)
 		rproc_coredump_set_elf_info(rproc, ELFCLASS64, EM_NONE);
