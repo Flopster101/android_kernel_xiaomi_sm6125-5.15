@@ -57,5 +57,5 @@ obj-$(CONFIG_USB_DWC3_XILINX)		+= dwc3-xilinx.o
 obj-$(CONFIG_USB_DWC3_MSM)		+= dwc3-msm.o
 dwc3-msm-y				:= dwc3-msm-core.o debug_ipc.o
 ifneq ($(CONFIG_ARM64),)
-dwc3-msm-y				+= dwc3-msm-ops.o
+dwc3-msm-$(CONFIG_USB_DWC3_MSM_IPC_LOG)	+= dwc3-msm-ops.o
 endif

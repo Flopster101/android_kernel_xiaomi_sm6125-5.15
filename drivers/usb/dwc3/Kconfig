@@ -167,4 +167,11 @@ config USB_DWC3_MSM
 	  Driver supports host, device and dual-role modes of operation.
 	  Say 'Y' or 'M' if you have one such device.
 
+config USB_DWC3_MSM_IPC_LOG
+	bool "Enable ipc_log kretprobes for the MSM glue layer"
+	depends on USB_DWC3_MSM
+	help
+	  Registers kretprobes on the dwc3 and gadget entry points so that
+	  the ipc_log traces carry entry and exit timing. Debug only.
+
 endif
