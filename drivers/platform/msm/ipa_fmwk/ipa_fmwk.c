@@ -24,7 +24,7 @@
 				ret = ipa_fmwk_ctx->api(p); \
 				pr_debug("exit %s\n", __func__);\
 			} else { \
-				WARN(1, \
+				pr_err_ratelimited( \
 					"%s was not registered on ipa_fmwk\n", \
 						__func__); \
 				ret = -EPERM; \
@@ -43,7 +43,7 @@
 			if (ipa_fmwk_ctx->api) { \
 				ret = ipa_fmwk_ctx->api(p); \
 			} else { \
-				WARN(1, \
+				pr_err_ratelimited( \
 					"%s was not registered on ipa_fmwk\n", \
 						__func__); \
 				ret = -EPERM; \
