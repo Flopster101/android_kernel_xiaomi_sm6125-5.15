@@ -2288,6 +2288,9 @@ static int msm_geni_uart_gsi_xfer_rx(struct uart_port *uport)
 		return -EAGAIN;
 	}
 
+	/* Buffers are always queued from index 0 */
+	msm_port->count = 0;
+
 	if (msm_geni_allocate_chan(uport)) {
 		dev_err(uport->dev, "%s: Allocation of Channel failed\n", __func__);
 		return -ENOMEM;
