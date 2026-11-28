@@ -39,9 +39,7 @@
 //#include <linux/wakelock.h>
 #include <linux/proc_fs.h>
 #include <linux/notifier.h>
-#include <linux/fb.h>
-#include <drm/drm_bridge.h>
-#include <linux/msm_drm_notify.h>
+#include "../fp_variant.h"
 
 
 #define FPC_TTW_HOLD_TIME 2000
@@ -60,7 +58,6 @@
 
 #define tyt_debug printk("tyt %s:%d\n",__func__,__LINE__) 
 static struct proc_dir_entry *proc_entry;
-extern int fpsensor;
 
 static const char * const pctl_names[] = {
 	"fpc1020_reset_reset",
@@ -89,16 +86,14 @@ struct fpc1020_data {
 	struct regulator *vreg[ARRAY_SIZE(vreg_conf)];
 
 	//struct wake_lock ttw_wl;
-	struct wakeup_source ttw_ws;//for kernel 4.9
+	struct wakeup_source *ttw_ws;
 	int irq_gpio;
 	int rst_gpio;
 	struct mutex lock; /* To set/get exported values in sysfs */
 	bool prepared;
 	atomic_t wakeup_enabled; /* Used both in ISR and non-ISR */
-	struct notifier_block fb_notifier;
 	bool fb_black;
 	bool wait_finger_down;
-	struct work_struct work;
 };
 
 static int vreg_setup(struct fpc1020_data *fpc1020, const char *name,
@@ -507,12 +502,6 @@ static const struct attribute_group attribute_group = {
 	.attrs = attributes,
 };
 
-static void notification_work(struct work_struct *work)
-{
-	pr_debug("fpc %s:unblank\n", __func__);
-	dsi_bridge_interface_enable(FP_UNLOCK_REJECTION_TIMEOUT);
- }
-
 static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
 {
 	struct fpc1020_data *fpc1020 = handle;
@@ -520,15 +509,10 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
 	if (atomic_read(&fpc1020->wakeup_enabled)) {
 		//wake_lock_timeout(&fpc1020->ttw_wl,
 		//			msecs_to_jiffies(FPC_TTW_HOLD_TIME));
-		__pm_wakeup_event(&fpc1020->ttw_ws, FPC_TTW_HOLD_TIME);//for kernel 4.9
+		__pm_wakeup_event(fpc1020->ttw_ws, FPC_TTW_HOLD_TIME);
 	}
 
 	sysfs_notify(&fpc1020->dev->kobj, NULL, dev_attr_irq.attr.name);
-	if (fpc1020->wait_finger_down && fpc1020->fb_black) {
-		pr_info("fpc schedule_work enter\n");
-		fpc1020->wait_finger_down = false;
-		schedule_work(&fpc1020->work);
-	}  
 	return IRQ_HANDLED;
 }
 
@@ -555,43 +539,6 @@ static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
 	return 0;
 }
 
-static int fpc_fb_notif_callback(struct notifier_block *nb,
-		unsigned long val, void *data)
-{
-	struct fpc1020_data *fpc1020 = container_of(nb, struct fpc1020_data,
-			fb_notifier);
-	struct fb_event *evdata = data;
-	int *blank;
-
-	if (!fpc1020)
-		return 0;
-
-	if (val != MSM_DRM_EVENT_BLANK && val != MSM_DRM_EARLY_EVENT_BLANK)
-		return 0;
-
-	pr_debug("hml [info] %s value = %d\n", __func__, (int)val);
-
-
-    if (evdata && evdata->data && val == MSM_DRM_EVENT_BLANK) {
-		blank = evdata->data;
-		if (*blank == MSM_DRM_BLANK_UNBLANK) {
-			fpc1020->fb_black = false;
-		}
-	}
-	else if (evdata && evdata->data && val == MSM_DRM_EARLY_EVENT_BLANK) {
-		blank = evdata->data;
-		if (*blank == MSM_DRM_BLANK_POWERDOWN) {
-			fpc1020->fb_black = true;
-		}
-	}
-	return NOTIFY_OK;
-}
-
-
-static struct notifier_block fpc_notif_block = {
-	.notifier_call = fpc_fb_notif_callback,
-};
-
 static int proc_show_ver(struct seq_file *file,void *v)
 {
 	seq_printf(file,"Fingerprint: FPC\n");
@@ -605,11 +552,10 @@ static int proc_open(struct inode *inode,struct file *file)
 	return 0;
 }
 
-static const struct file_operations proc_file_fpc_ops = {
-	.owner = THIS_MODULE,
-	.open = proc_open,
-	.read = seq_read,
-	.release = single_release,
+static const struct proc_ops proc_file_fpc_ops = {
+	.proc_open = proc_open,
+	.proc_read = seq_read,
+	.proc_release = single_release,
 };
 
 static int fpc1020_probe(struct platform_device *pdev)
@@ -703,7 +649,7 @@ static int fpc1020_probe(struct platform_device *pdev)
 	enable_irq_wake(gpio_to_irq(fpc1020->irq_gpio));
 
 	//wake_lock_init(&fpc1020->ttw_wl, WAKE_LOCK_SUSPEND, "fpc_ttw_wl");
-	wakeup_source_init(&fpc1020->ttw_ws, "fpc_ttw_ws");//for kernel 4.9
+	fpc1020->ttw_ws = wakeup_source_register(NULL, "fpc_ttw_ws");
 
 	rc = sysfs_create_group(&dev->kobj, &attribute_group);
 	if (rc) {
@@ -730,9 +676,6 @@ static int fpc1020_probe(struct platform_device *pdev)
 	dev_info(dev, "%s: ok\n", __func__);
 	fpc1020->fb_black = false;
 	fpc1020->wait_finger_down = false;
-	INIT_WORK(&fpc1020->work, notification_work);
-	fpc1020->fb_notifier = fpc_notif_block;
-	msm_drm_register_client(&fpc1020->fb_notifier);
 
 exit:
 	return rc;
@@ -741,11 +684,10 @@ exit:
 static int fpc1020_remove(struct platform_device *pdev)
 {
 	struct fpc1020_data *fpc1020 = platform_get_drvdata(pdev);
-	msm_drm_unregister_client(&fpc1020->fb_notifier);
 	sysfs_remove_group(&pdev->dev.kobj, &attribute_group);
 	mutex_destroy(&fpc1020->lock);
 	//wake_lock_destroy(&fpc1020->ttw_wl);
-	wakeup_source_trash(&fpc1020->ttw_ws);//for kernel 4.9
+	wakeup_source_unregister(fpc1020->ttw_ws);
 	(void)vreg_setup(fpc1020, "vdd_ana", false);
 	(void)vreg_setup(fpc1020, "vdd_io", false);
 	(void)vreg_setup(fpc1020, "vcc_spi", false);
@@ -775,10 +717,8 @@ static int __init fpc1020_init(void)
 {
 	int rc;
 
-	if (fpsensor != 1) {
-		pr_err("Macle fpc1020_probe failed as fpsensor=%d(1=fp)\n", fpsensor);
-		return -1;
-	}
+	if (!fp_is_fpc())
+		return -ENODEV;
 
 	rc = platform_driver_register(&fpc1020_driver);
 

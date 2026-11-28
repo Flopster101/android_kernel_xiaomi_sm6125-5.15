@@ -37,17 +37,14 @@
 #include <linux/of_gpio.h>
 #include <linux/timer.h>
 #include <linux/notifier.h>
-#include <linux/fb.h>
 #include <linux/pm_qos.h>
 #include <linux/cpufreq.h>
-#include <linux/mdss_io_util.h>
 //#include <linux/wakelock.h>
 #include <linux/proc_fs.h>
-#include "gf_spi.h"
 #include <linux/unistd.h>
 #include <linux/delay.h>
-#include <drm/drm_bridge.h>
-#include <linux/msm_drm_notify.h>
+#include "gf_spi.h"
+#include "../fp_variant.h"
 
 #if defined(USE_SPI_BUS)
 #include <linux/spi/spi.h>
@@ -80,10 +77,9 @@ static DECLARE_BITMAP(minors, N_SPI_MINORS);
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
 //static struct wake_lock fp_wakelock;
-static struct wakeup_source fp_ws;//for kernel 4.9
+static struct wakeup_source *fp_ws;
 static struct gf_dev gf;
 
-extern int fpsensor;
 static struct proc_dir_entry *proc_entry;
 
 #if 0
@@ -349,15 +345,9 @@ static irqreturn_t gf_irq(int irq, void *handle)
 {
 #if defined(GF_NETLINK_ENABLE)
 	char msg = GF_NET_EVENT_IRQ;
-	struct gf_dev *gf_dev = &gf;
-	//wake_lock_timeout(&fp_wakelock, msecs_to_jiffies(WAKELOCK_HOLD_TIME));
-	__pm_wakeup_event(&fp_ws, WAKELOCK_HOLD_TIME);//for kernel 4.9
+
+	__pm_wakeup_event(fp_ws, WAKELOCK_HOLD_TIME);
 	sendnlmsg(&msg);
-	if (gf_dev->device_available == 1) {
-		printk("%s:shedule_work\n",__func__);
-		gf_dev->wait_finger_down = false;
-		schedule_work(&gf_dev->work);
-	}
 #elif defined(GF_FASYNC)
 	struct gf_dev *gf_dev = &gf;
 
@@ -441,9 +431,9 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -ENODEV;
 
 	if (_IOC_DIR(cmd) & _IOC_READ)
-		retval = !access_ok(VERIFY_WRITE, (void __user *)arg, _IOC_SIZE(cmd));
+		retval = !access_ok((void __user *)arg, _IOC_SIZE(cmd));
 	else if (_IOC_DIR(cmd) & _IOC_WRITE)
-		retval = !access_ok(VERIFY_READ, (void __user *)arg, _IOC_SIZE(cmd));
+		retval = !access_ok((void __user *)arg, _IOC_SIZE(cmd));
 	if (retval)
 		return -EFAULT;
 
@@ -572,12 +562,6 @@ static long gf_compat_ioctl(struct file *filp, unsigned int cmd, unsigned long a
 }
 #endif /*CONFIG_COMPAT*/
 
- static void notification_work(struct work_struct *work)
-{
-	pr_debug("%s unblank\n", __func__);
-	dsi_bridge_interface_enable(FP_UNLOCK_REJECTION_TIMEOUT);
-}
-
 static int gf_open(struct inode *inode, struct file *filp)
 {
 	struct gf_dev *gf_dev = &gf;
@@ -692,59 +676,10 @@ static const struct file_operations gf_fops = {
 #endif
 };
 
-static const struct file_operations proc_file_ops = {
-	.owner = THIS_MODULE,
-	.open = proc_open,
-	.read = seq_read,
-	.release = single_release,
-};
-
-static int goodix_fb_state_chg_callback(struct notifier_block *nb,
-		unsigned long val, void *data)
-{
-	struct gf_dev *gf_dev;
-	struct fb_event *evdata = data;
-	int *blank;
-	char msg = 0;
-
-	if (val != MSM_DRM_EVENT_BLANK && val != MSM_DRM_EARLY_EVENT_BLANK)
-		return 0;
-	pr_info("[info] %s go to the goodix_fb_state_chg_callback value = %d\n",
-			__func__, (int)val);
-	gf_dev = container_of(nb, struct gf_dev, notifier);
-	if (evdata && evdata->data && val == MSM_DRM_EVENT_BLANK && gf_dev) {
-		blank = evdata->data;
-		if (gf_dev->device_available == 1 && *blank == MSM_DRM_BLANK_UNBLANK) {
-				gf_dev->fb_black = 0;
-#if defined(GF_NETLINK_ENABLE)
-				msg = GF_NET_EVENT_FB_UNBLACK;
-				sendnlmsg(&msg);
-#elif defined(GF_FASYNC)
-				if (gf_dev->async)
-					kill_fasync(&gf_dev->async, SIGIO, POLL_IN);
-#endif
-			}
-
-	}else if(evdata && evdata->data && val == MSM_DRM_EARLY_EVENT_BLANK && gf_dev){
-		blank = evdata->data;
-			if (gf_dev->device_available == 1 && *blank == MSM_DRM_BLANK_POWERDOWN) {
-				gf_dev->fb_black = 1;
-				gf_dev->wait_finger_down = true;
-#if defined(GF_NETLINK_ENABLE)
-				msg = GF_NET_EVENT_FB_BLACK;
-				sendnlmsg(&msg);
-#elif defined(GF_FASYNC)
-				if (gf_dev->async)
-					kill_fasync(&gf_dev->async, SIGIO, POLL_IN);
-#endif
-			}
-
-	}
-	return NOTIFY_OK;
-}
-
-static struct notifier_block goodix_noti_block = {
-	.notifier_call = goodix_fb_state_chg_callback,
+static const struct proc_ops proc_file_ops = {
+	.proc_open = proc_open,
+	.proc_read = seq_read,
+	.proc_release = single_release,
 };
 
 static struct class *gf_class;
@@ -770,9 +705,6 @@ static int gf_probe(struct platform_device *pdev)
 	gf_dev->reset_gpio = -EINVAL;
 	gf_dev->pwr_gpio = -EINVAL;
 	gf_dev->device_available = 0;
-	gf_dev->fb_black = 0;
-	gf_dev->wait_finger_down = false;
-	INIT_WORK(&gf_dev->work, notification_work);
 
 	/* If we can allocate a minor number, hook up this device.
 	 * Reusing minors is fine so long as udev or mdev is working.
@@ -833,11 +765,8 @@ static int gf_probe(struct platform_device *pdev)
 	spi_clock_set(gf_dev, 1000000);
 #endif
 
-	gf_dev->notifier = goodix_noti_block;
-	msm_drm_register_client(&gf_dev->notifier);
-
 	//wake_lock_init(&fp_wakelock, WAKE_LOCK_SUSPEND, "fp_wakelock");
-	wakeup_source_init(&fp_ws, "fp_ws");//for kernel 4.9
+	fp_ws = wakeup_source_register(NULL, "fp_ws");
 
 	proc_entry = proc_create(PROC_NAME, 0644, NULL, &proc_file_ops);
 	if (NULL == proc_entry) {
@@ -884,8 +813,7 @@ static int gf_remove(struct platform_device *pdev)
 	struct gf_dev *gf_dev = &gf;
 
 	//wake_lock_destroy(&fp_wakelock);
-	wakeup_source_trash(&fp_ws);//for kernel 4.9
-	msm_drm_unregister_client(&gf_dev->notifier);
+	wakeup_source_unregister(fp_ws);
 	if (gf_dev->input)
 		input_unregister_device(gf_dev->input);
 	input_free_device(gf_dev->input);
@@ -928,10 +856,8 @@ static int __init gf_init(void)
 	 * that will key udev/mdev to add/remove /dev nodes.  Last, register
 	 * the driver which manages those device numbers.
 	 */
-	if(fpsensor != 2) {
-    	pr_err(" hml gf_init failed as fpsensor = %d(2=gdx)\n", fpsensor);
-        return -1;
-    }
+	if (fp_is_fpc())
+		return -ENODEV;
 
 	BUILD_BUG_ON(N_SPI_MINORS > 256);
 	status = register_chrdev(SPIDEV_MAJOR, CHRD_DRIVER_NAME, &gf_fops);
