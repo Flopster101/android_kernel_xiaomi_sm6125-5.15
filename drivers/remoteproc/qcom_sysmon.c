@@ -496,7 +496,8 @@ static int ssctl_send_event_legacy(struct qcom_sysmon *sysmon,
 	}
 
 	if (resp.resp.result) {
-		dev_err(sysmon->dev, "failed to receive %s ssr %s event. response result: %d\n",
+		dev_err_ratelimited(sysmon->dev,
+			"failed to receive %s ssr %s event. response result: %d\n",
 			source->name, subdevice_state_string[source->state],
 			resp.resp.result);
 		return resp.resp.result;
@@ -555,7 +556,8 @@ static int ssctl_send_event(struct qcom_sysmon *sysmon,
 	}
 
 	if (resp.resp.result) {
-		dev_err(sysmon->dev, "failed to receive %s ssr %s event. response result: %d\n",
+		dev_err_ratelimited(sysmon->dev,
+			"failed to receive %s ssr %s event. response result: %d\n",
 			source->name, subdevice_state_string[source->state],
 			resp.resp.result);
 		return resp.resp.result;
@@ -662,12 +664,12 @@ static inline void send_event(struct qcom_sysmon *sysmon, struct qcom_sysmon *so
 		ret = ssctl_send_event(sysmon, source);
 		if (ret == 1) {
 			/* Retry with older ssctl event */
-			dev_err(sysmon->dev, "Retrying legacy EVENT_REQ\n");
+			dev_err_ratelimited(sysmon->dev, "Retrying legacy EVENT_REQ\n");
 			ret = ssctl_send_event_legacy(sysmon, source);
 		}
 		/* if ret !=1 we dont retry */
 		if (ret)
-			pr_err("Failed to send event\n");
+			pr_err_ratelimited("Failed to send event\n");
 	} else if (sysmon->ept)
 		sysmon_send_event(sysmon, source);
 
