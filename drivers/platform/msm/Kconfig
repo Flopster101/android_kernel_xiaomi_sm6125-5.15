@@ -12,6 +12,18 @@ config ECPRI_DMA
 	  The driver supports client connection and configuration of the
 	  DMA hw block.
 
+config GSI
+	tristate "GSI support"
+	depends on NET
+	help
+	  Generic Software Interface offload engine used by the IPA driver.
+
+config RMNET_IPA3
+	bool "RMNET IPA3 support"
+	depends on IPA3
+	help
+	  rmnet over the IPA core.
+
 config IPA3
 	tristate "IPA3 support"
 	depends on NET
