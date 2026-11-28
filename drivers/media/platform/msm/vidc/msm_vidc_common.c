@@ -6550,6 +6550,10 @@ int msm_comm_qbuf_cache_operations(struct msm_vidc_inst *inst,
 			}
 		}
 
+		/* secure buffers are owned by the firmware, never touch them */
+		if (mbuf->smem[i].flags & SMEM_SECURE)
+			skip = true;
+
 		if (!skip) {
 			rc = msm_smem_cache_operations(mbuf->smem[i].dma_buf,
 					cache_op, offset, size);
@@ -6613,6 +6617,10 @@ int msm_comm_dqbuf_cache_operations(struct msm_vidc_inst *inst,
 				}
 			}
 		}
+
+		/* secure buffers are owned by the firmware, never touch them */
+		if (mbuf->smem[i].flags & SMEM_SECURE)
+			skip = true;
 
 		if (!skip) {
 			rc = msm_smem_cache_operations(mbuf->smem[i].dma_buf,

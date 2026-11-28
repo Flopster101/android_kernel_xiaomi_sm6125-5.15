@@ -12,6 +12,8 @@
  */
 
 #include <linux/dma-direction.h>
+#include <linux/version.h>
+#include <linux/kernel.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include "msm_vidc.h"
@@ -95,11 +97,7 @@ int msm_vidc_querycap(void *instance, struct v4l2_capability *cap)
 	strlcpy(cap->driver, MSM_VIDC_DRV_NAME, sizeof(cap->driver));
 	cap->bus_info[0] = 0;
 	cap->version = MSM_VIDC_VERSION;
-	cap->device_caps = V4L2_CAP_VIDEO_CAPTURE_MPLANE |
-		V4L2_CAP_VIDEO_OUTPUT_MPLANE |
-		V4L2_CAP_STREAMING;
-	cap->capabilities = cap->device_caps | V4L2_CAP_DEVICE_CAPS;
-
+	/* v4l_querycap() fills these from video_device; the driver must not. */
 	memset(cap->reserved, 0, sizeof(cap->reserved));
 
 	if (inst->session_type == MSM_VIDC_DECODER)
@@ -529,7 +527,6 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 	}
 	mutex_lock(&q->lock);
 
-
 	for (i = 0; i < b->length; i++) {
 		b->m.planes[i].m.fd = b->m.planes[i].reserved[0];
 		b->m.planes[i].data_offset = b->m.planes[i].reserved[1];
@@ -554,7 +551,7 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 	tag_data.output_tag = b->m.planes[0].reserved[6];
 	msm_comm_store_tags(inst, &tag_data);
 
-	rc = vb2_qbuf(&q->vb2_bufq, b);
+	rc = vb2_qbuf(&q->vb2_bufq, NULL, b);
 	if (rc)
 		dprintk(VIDC_ERR, "Failed to qbuf, %d\n", rc);
 
@@ -708,8 +705,8 @@ int msm_vidc_enum_framesizes(void *instance, struct v4l2_frmsizeenum *fsize)
 }
 EXPORT_SYMBOL(msm_vidc_enum_framesizes);
 
-static void *vidc_get_userptr(struct device *dev, unsigned long vaddr,
-			unsigned long size, enum dma_data_direction dma_dir)
+static void *vidc_get_userptr(struct vb2_buffer *vb, struct device *dev,
+			unsigned long vaddr, unsigned long size)
 {
 	return (void *)0xdeadbeef;
 }
@@ -993,7 +990,7 @@ int msm_vidc_set_internal_config(struct msm_vidc_inst *inst)
 			slice_mode = V4L2_MPEG_VIDEO_MULTI_SLICE_MODE_SINGLE;
 			slice_val = 0;
 		} else if (slice_mode ==
-				    V4L2_MPEG_VIDEO_MULTI_SICE_MODE_MAX_MB) {
+				    V4L2_MPEG_VIDEO_MULTI_SLICE_MODE_MAX_MB) {
 			if (output_width > 3840 || output_height > 3840 ||
 				mb_per_frame > NUM_MBS_PER_FRAME(3840, 2160) ||
 				fps > 60) {
@@ -1870,9 +1867,9 @@ static const struct v4l2_ctrl_ops msm_vidc_ctrl_ops = {
 	.g_volatile_ctrl = msm_vidc_op_g_volatile_ctrl,
 };
 
-static void batch_timer_callback(unsigned long data)
+static void batch_timer_callback(struct timer_list *t)
 {
-	struct msm_vidc_inst *inst = (struct msm_vidc_inst *)data;
+	struct msm_vidc_inst *inst = from_timer(inst, t, batch_timer);
 
 	if (!inst->batch.enable)
 		return;
@@ -2017,8 +2014,7 @@ void *msm_vidc_open(int core_id, int session_type)
 	}
 
 	INIT_WORK(&inst->batch_work, msm_vidc_batch_handler);
-	setup_timer(&inst->batch_timer,
-				batch_timer_callback, (unsigned long)inst);
+	timer_setup(&inst->batch_timer, batch_timer_callback, 0);
 
 	return inst;
 fail_init:

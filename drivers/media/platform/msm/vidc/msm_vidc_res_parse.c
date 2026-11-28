@@ -784,7 +784,7 @@ int read_platform_resources_from_drv_data(
 
 	res->sku_version = platform_data->sku_version;
 
-	res->fw_name = "venus";
+	res->fw_name = "venus.mdt";
 
 	dprintk(VIDC_DBG, "Firmware filename: %s\n", res->fw_name);
 
@@ -1060,28 +1060,12 @@ static int msm_vidc_setup_context_bank(struct msm_vidc_platform_resources *res,
 	}
 
 	if (cb->is_secure) {
+		/* VMID is configured by the SMMU driver via DT (qcom,vmid). */
 		secure_vmid = get_secure_vmid(cb);
-		rc = iommu_domain_set_attr(cb->mapping->domain,
-				DOMAIN_ATTR_SECURE_VMID, &secure_vmid);
-		if (rc) {
-			dprintk(VIDC_ERR,
-					"%s - programming secure vmid failed: %s %d\n",
-					__func__, dev_name(dev), rc);
-			goto release_mapping;
-		}
 	}
 
 	if (res->cache_pagetables) {
-		int cache_pagetables = 1;
-
-		rc = iommu_domain_set_attr(cb->mapping->domain,
-			DOMAIN_ATTR_USE_UPSTREAM_HINT, &cache_pagetables);
-		if (rc) {
-			WARN_ONCE(rc,
-				"%s: failed to set cache pagetables attribute, %d\n",
-				__func__, rc);
-			rc = 0;
-		}
+		/* Cache pagetable hint is not applicable to IOMMU-DMA. */
 	}
 
 	rc = arm_iommu_attach_device(cb->dev, cb->mapping);
@@ -1216,21 +1200,11 @@ static int msm_vidc_populate_context_bank(struct device *dev,
 	}
 
 	if (core->resources.non_fatal_pagefaults) {
-		int data = 1;
-
-		dprintk(VIDC_DBG, "set non-fatal-faults attribute on %s\n",
+		dprintk(VIDC_DBG, "non-fatal-faults set via DT on %s\n",
 				dev_name(dev));
-		rc = iommu_domain_set_attr(cb->mapping->domain,
-					DOMAIN_ATTR_NON_FATAL_FAULTS, &data);
-		if (rc) {
-			dprintk(VIDC_WARN,
-				"%s: set non fatal attribute failed: %s %d\n",
-				__func__, dev_name(dev), rc);
-			/* ignore the error */
-		}
 	}
 
-	iommu_set_fault_handler(cb->mapping->domain,
+	iommu_set_fault_handler(iommu_get_domain_for_dev(dev),
 		msm_vidc_smmu_fault_handler, (void *)core);
 
 	return 0;

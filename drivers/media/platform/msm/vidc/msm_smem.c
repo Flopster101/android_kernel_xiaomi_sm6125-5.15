@@ -427,8 +427,13 @@ static int alloc_dma_mem(size_t size, u32 align, u32 flags,
 	}
 
 	if (map_kernel) {
+		struct dma_buf_map map = DMA_BUF_MAP_INIT_VADDR(NULL);
+
 		dma_buf_begin_cpu_access(dbuf, DMA_BIDIRECTIONAL);
-		mem->kvaddr = dma_buf_vmap(dbuf);
+		if (dma_buf_vmap(dbuf, &map))
+			mem->kvaddr = NULL;
+		else
+			mem->kvaddr = map.vaddr;
 		if (!mem->kvaddr) {
 			dprintk(VIDC_ERR,
 				"Failed to map shared mem in kernel\n");
@@ -468,7 +473,11 @@ static int free_dma_mem(struct msm_smem *mem)
 	}
 
 	if (mem->kvaddr) {
-		dma_buf_vunmap(mem->dma_buf, mem->kvaddr);
+		{
+		struct dma_buf_map map = DMA_BUF_MAP_INIT_VADDR(mem->kvaddr);
+
+		dma_buf_vunmap(mem->dma_buf, &map);
+	}
 		mem->kvaddr = NULL;
 		dma_buf_end_cpu_access(mem->dma_buf, DMA_BIDIRECTIONAL);
 	}
@@ -529,15 +538,10 @@ int msm_smem_cache_operations(struct dma_buf *dbuf,
 		return -EINVAL;
 	}
 
-	/* Return if buffer doesn't support caching */
-	rc = dma_buf_get_flags(dbuf, &flags);
-	if (rc) {
-		dprintk(VIDC_ERR, "%s: dma_buf_get_flags failed, err %d\n",
-			__func__, rc);
-		return rc;
-	} else if (!(flags & ION_FLAG_CACHED)) {
-		return rc;
-	}
+	/*
+	 * No exporter here implements get_flags(), so always run the cache
+	 * maintenance: harmless for uncached buffers, required for cached.
+	 */
 
 	switch (cache_op) {
 	case SMEM_CACHE_CLEAN:
