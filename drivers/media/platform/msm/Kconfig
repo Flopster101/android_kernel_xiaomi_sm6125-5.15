@@ -2,4 +2,5 @@
 
 source "drivers/media/platform/msm/synx/Kconfig"
 source "drivers/media/platform/msm/npu/Kconfig"
+source "drivers/media/platform/msm/vidc/Kconfig"
 source "drivers/media/platform/msm/npu_v2/Kconfig"
