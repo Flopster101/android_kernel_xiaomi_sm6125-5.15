@@ -4,6 +4,8 @@
  * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/kmemleak.h>
+#include <linux/slab.h>
 #include <trace/hooks/sched.h>
 
 #include "walt.h"
@@ -1090,6 +1092,33 @@ struct ctl_table walt_table[] = {
 	},
 	{ }
 };
+
+/* Publish legacy kernel paths, excluding directories rejected by sysctl. */
+int walt_register_kernel_sysctls(void)
+{
+	struct ctl_table *entry, *table;
+	int n = 0, i = 0;
+
+	for (entry = walt_table; entry->procname; entry++)
+		if (!entry->child)
+			n++;
+
+	table = kcalloc(n + 1, sizeof(*table), GFP_KERNEL);
+	if (!table)
+		return -ENOMEM;
+
+	for (entry = walt_table; entry->procname; entry++)
+		if (!entry->child)
+			table[i++] = *entry;
+
+	if (!register_sysctl("kernel", table)) {
+		kfree(table);
+		return -ENOMEM;
+	}
+	kmemleak_not_leak(table);
+
+	return 0;
+}
 
 struct ctl_table walt_base_table[] = {
 	{
