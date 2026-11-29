@@ -21,8 +21,9 @@
 			(p)->regs[QOSGEN_OFF_MPORT_BKE_HEALTH])
 #define QOS_PRIOLVL_MASK	0x7
 #define QOS_PRIOLVL_SHFT	0x0
-#define QOS_AREQPRIO_MASK	0x70
+#define QOS_AREQPRIO_MASK	0x700
 #define QOS_AREQPRIO_SHFT	0x8
+#define QOS_LIMIT_CMDS_MASK	BIT(31)
 
 #define QOSGEN_M_BKE_EN(p, qp)	((p)->offsets[qp] + \
 				(p)->regs[QOSGEN_OFF_MPORT_BKE_EN])
@@ -95,6 +96,7 @@ static void qcom_icc_set_bimc_qos(struct qcom_icc_node *node)
 {
 	struct qcom_icc_qosbox *qos = node->qosbox;
 	int port, i;
+	u32 mask;
 
 	if (!node->regmap)
 		return;
@@ -103,18 +105,23 @@ static void qcom_icc_set_bimc_qos(struct qcom_icc_node *node)
 		return;
 
 	for (port = 0; port < qos->num_ports; port++) {
-		for (i = 0; i < NUM_BKE_HEALTH_LEVELS; i++) {
-			regmap_update_bits(node->regmap,
-				QOSGEN_M_BKE_HEALTH(qos, port, i),
-				((qos->config->prio << QOS_PRIOLVL_SHFT) |
-				(qos->config->prio << QOS_AREQPRIO_SHFT)),
-				(QOS_PRIOLVL_MASK | QOS_AREQPRIO_MASK));
+		if (qos->config->bke_enable) {
+			for (i = 0; i < NUM_BKE_HEALTH_LEVELS; i++) {
+				mask = QOS_PRIOLVL_MASK | QOS_AREQPRIO_MASK;
+				if (i < NUM_BKE_HEALTH_LEVELS - 1)
+					mask |= QOS_LIMIT_CMDS_MASK;
+				regmap_update_bits(node->regmap,
+					QOSGEN_M_BKE_HEALTH(qos, port, i),
+					mask,
+					(qos->config->prio << QOS_PRIOLVL_SHFT) |
+					(qos->config->prio << QOS_AREQPRIO_SHFT));
+			}
 		}
 
 		regmap_update_bits(node->regmap,
 			QOSGEN_M_BKE_EN(qos, port),
-			qos->config->bke_enable << QOS_BKE_EN_SHFT,
-			QOS_BKE_EN_MASK);
+			QOS_BKE_EN_MASK,
+			qos->config->bke_enable << QOS_BKE_EN_SHFT);
 	}
 }
 
