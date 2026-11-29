@@ -45,6 +45,7 @@ static const struct ion_compat_heap_desc ion_compat_heaps[] = {
 		.type = ION_HEAP_TYPE_DMA,
 		.ion_name = "qseecom_ta",
 		.dma_heap_cached = "qcom,qseecom-ta",
+		.dma_heap_uncached = "qcom,qseecom-ta-uncached",
 	},
 	{
 		.heap_id = 22,
@@ -52,6 +53,7 @@ static const struct ion_compat_heap_desc ion_compat_heaps[] = {
 		.type = ION_HEAP_TYPE_DMA,
 		.ion_name = "adsp",
 		.dma_heap_cached = "qcom,adsp",
+		.dma_heap_uncached = "qcom,adsp-uncached",
 	},
 	{
 		.heap_id = 26,
@@ -59,6 +61,7 @@ static const struct ion_compat_heap_desc ion_compat_heaps[] = {
 		.type = ION_HEAP_TYPE_DMA,
 		.ion_name = "user_contig",
 		.dma_heap_cached = "qcom,user-contig",
+		.dma_heap_uncached = "qcom,user-contig-uncached",
 	},
 	{
 		.heap_id = 3,
@@ -66,6 +69,7 @@ static const struct ion_compat_heap_desc ion_compat_heaps[] = {
 		.type = ION_HEAP_TYPE_DMA,
 		.ion_name = "display",
 		.dma_heap_cached = "qcom,display",
+		.dma_heap_uncached = "qcom,display-uncached",
 	},
 	{
 		.heap_id = 10,
@@ -104,11 +108,8 @@ static struct dma_heap *ion_compat_find_heap(
 {
 	struct dma_heap *heap;
 
-	if (!(flags & ION_FLAG_CACHED) && desc->dma_heap_uncached) {
-		heap = dma_heap_find(desc->dma_heap_uncached);
-		if (heap)
-			return heap;
-	}
+	if (!(flags & ION_FLAG_CACHED) && desc->dma_heap_uncached)
+		return dma_heap_find(desc->dma_heap_uncached);
 
 	if (desc->dma_heap_cached) {
 		heap = dma_heap_find(desc->dma_heap_cached);
