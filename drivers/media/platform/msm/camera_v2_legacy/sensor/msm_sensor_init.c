@@ -166,7 +166,7 @@ static long msm_sensor_init_subdev_fops_ioctl(
 }
 #endif
 
-static int __init msm_sensor_init_module(void)
+int msm_sensor_init_subdev(void)
 {
 	int ret = 0;
 	/* Allocate memory for msm_sensor_init control structure */
@@ -178,6 +178,7 @@ static int __init msm_sensor_init_module(void)
 
 	/* Initialize mutex */
 	mutex_init(&s_init->imutex);
+	init_waitqueue_head(&s_init->state_wait);
 
 	/* Create /dev/v4l-subdevX for msm_sensor_init */
 	v4l2_subdev_init(&s_init->msm_sd.sd, &msm_sensor_init_subdev_ops);
@@ -203,23 +204,14 @@ static int __init msm_sensor_init_module(void)
 	s_init->msm_sd.sd.devnode->fops =
 		&msm_sensor_init_v4l2_subdev_fops;
 
-	init_waitqueue_head(&s_init->state_wait);
-
 	return 0;
 error:
+	media_entity_cleanup(&s_init->msm_sd.sd.entity);
 	mutex_destroy(&s_init->imutex);
 	kfree(s_init);
+	s_init = NULL;
 	return ret;
 }
 
-static void __exit msm_sensor_exit_module(void)
-{
-	msm_sd_unregister(&s_init->msm_sd);
-	mutex_destroy(&s_init->imutex);
-	kfree(s_init);
-}
-
-module_init(msm_sensor_init_module);
-module_exit(msm_sensor_exit_module);
 MODULE_DESCRIPTION("msm_sensor_init");
 MODULE_LICENSE("GPL v2");

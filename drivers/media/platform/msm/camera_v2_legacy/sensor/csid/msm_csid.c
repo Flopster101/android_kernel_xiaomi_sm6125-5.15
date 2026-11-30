@@ -1289,6 +1289,9 @@ static int csid_probe(struct platform_device *pdev)
 	uint32_t csi_vdd_voltage = 0;
 	int rc = 0;
 
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
+
 	new_csid_dev = kzalloc(sizeof(struct csid_device), GFP_KERNEL);
 	if (!new_csid_dev)
 		return -ENOMEM;
@@ -1377,7 +1380,9 @@ static int csid_probe(struct platform_device *pdev)
 	media_entity_pads_init(&new_csid_dev->msm_sd.sd.entity, 0, NULL);
 	new_csid_dev->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_CSID;
 	new_csid_dev->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x5;
-	msm_sd_register(&new_csid_dev->msm_sd);
+	rc = msm_sd_register(&new_csid_dev->msm_sd);
+	if (rc)
+		goto csid_invalid_irq;
 
 #ifdef CONFIG_COMPAT
 	msm_cam_copy_v4l2_subdev_fops(&msm_csid_v4l2_subdev_fops);
@@ -1488,6 +1493,7 @@ static int csid_probe(struct platform_device *pdev)
 	return 0;
 
 csid_invalid_irq:
+	msm_sd_unregister(&new_csid_dev->msm_sd);
 	msm_camera_put_reg_base(pdev, new_csid_dev->base, "csid", true);
 csid_invalid_vreg_data:
 	kfree(new_csid_dev->csid_vreg);

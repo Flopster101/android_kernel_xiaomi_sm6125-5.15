@@ -1279,6 +1279,10 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 	int32_t rc = 0;
 	struct msm_flash_ctrl_t *flash_ctrl = NULL;
 	struct msm_camera_cci_client *cci_client = NULL;
+	struct msm_camera_gpio_conf *gpio_conf;
+
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
 
 	CDBG("Enter");
 	if (!pdev->dev.of_node) {
@@ -1332,7 +1336,9 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 	media_entity_pads_init(&flash_ctrl->msm_sd.sd.entity, 0, NULL);
 	flash_ctrl->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_FLASH;
 	flash_ctrl->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x1;
-	msm_sd_register(&flash_ctrl->msm_sd);
+	rc = msm_sd_register(&flash_ctrl->msm_sd);
+	if (rc)
+		goto err_register;
 
 	CDBG("%s:%d flash sd name = %s", __func__, __LINE__,
 		flash_ctrl->msm_sd.sd.entity.name);
@@ -1347,6 +1353,18 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 		rc = msm_torch_create_classdev(pdev, flash_ctrl);
 
 	CDBG("probe success\n");
+	return rc;
+
+err_register:
+	media_entity_cleanup(&flash_ctrl->msm_sd.sd.entity);
+	kfree(cci_client);
+	gpio_conf = flash_ctrl->power_info.gpio_conf;
+	if (gpio_conf) {
+		kfree(gpio_conf->gpio_num_info);
+		kfree(gpio_conf->cam_gpio_req_tbl);
+		kfree(gpio_conf);
+	}
+	kfree(flash_ctrl);
 	return rc;
 }
 

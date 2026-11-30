@@ -13,6 +13,7 @@
 #ifndef __MSM_BUF_GENERIC_MNGR_H__
 #define __MSM_BUF_GENERIC_MNGR_H__
 
+#include <linux/dma-buf-map.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/module.h>
@@ -48,8 +49,8 @@ struct msm_buf_mngr_user_buf_cont_info {
 	uint32_t index;
 	int32_t main_fd;
 	struct msm_camera_user_buf_cont_t *paddr;
-	uint32_t cnt;
 	struct dma_buf *dmabuf;
+	struct dma_buf_map map;
 };
 
 /* kernel space functions*/

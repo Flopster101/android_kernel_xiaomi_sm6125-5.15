@@ -2312,6 +2312,9 @@ static int csiphy_probe(struct platform_device *pdev)
 	struct csiphy_device *new_csiphy_dev;
 	int rc = 0;
 
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
+
 	new_csiphy_dev = kzalloc(sizeof(struct csiphy_device), GFP_KERNEL);
 	if (!new_csiphy_dev)
 		return -ENOMEM;
@@ -2343,8 +2346,6 @@ static int csiphy_probe(struct platform_device *pdev)
 	media_entity_pads_init(&new_csiphy_dev->msm_sd.sd.entity, 0, NULL);
 	new_csiphy_dev->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_CSIPHY;
 	new_csiphy_dev->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x4;
-	msm_sd_register(&new_csiphy_dev->msm_sd);
-
 	new_csiphy_dev->csiphy_3phase = 0;
 	new_csiphy_dev->num_irq_registers = 0x8;
 
@@ -2463,6 +2464,12 @@ static int csiphy_probe(struct platform_device *pdev)
 		goto csiphy_no_irq_resource;
 	}
 	msm_camera_enable_irq(new_csiphy_dev->irq, false);
+
+	rc = msm_sd_register(&new_csiphy_dev->msm_sd);
+	if (rc) {
+		msm_camera_unregister_irq(pdev, new_csiphy_dev->irq, new_csiphy_dev);
+		goto csiphy_no_irq_resource;
+	}
 
 	msm_cam_copy_v4l2_subdev_fops(&msm_csiphy_v4l2_subdev_fops);
 #ifdef CONFIG_COMPAT

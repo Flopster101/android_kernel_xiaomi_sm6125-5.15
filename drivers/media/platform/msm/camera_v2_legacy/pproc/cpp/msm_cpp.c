@@ -33,6 +33,7 @@
 #include "msm_cpp.h"
 #include "msm_isp_util.h"
 #include "msm_camera_io_util.h"
+#include "cam_time.h"
 #include <linux/debugfs.h>
 #include "cam_smmu_api.h"
 #include "msm_cam_cx_ipeak.h"
@@ -300,7 +301,7 @@ static void msm_enqueue(struct msm_device_queue *queue,
 static int msm_cpp_notify_frame_done(struct cpp_device *cpp_dev,
 	uint8_t put_buf);
 static int32_t cpp_load_fw(struct cpp_device *cpp_dev, char *fw_name_bin);
-static void cpp_timer_callback(unsigned long data);
+static void cpp_timer_callback(struct timer_list *timer);
 
 static uint8_t induce_error;
 static int msm_cpp_enable_debugfs(struct cpp_device *cpp_dev);
@@ -498,7 +499,7 @@ static void msm_cpp_dequeue_buffer_info(struct cpp_device *cpp_dev,
 		pr_err("Error: cannot put the iommu handle back to ion fd\n");
 
 	list_del_init(&buff->entry);
-	kzfree(buff);
+	kfree_sensitive(buff);
 }
 
 static unsigned long msm_cpp_fetch_buffer_info(struct cpp_device *cpp_dev,
@@ -655,7 +656,7 @@ static void msm_cpp_delete_buff_queue(struct cpp_device *cpp_dev)
 				cpp_dev->buff_queue[i].stream_id);
 		}
 	}
-	kzfree(cpp_dev->buff_queue);
+	kfree_sensitive(cpp_dev->buff_queue);
 	cpp_dev->buff_queue = NULL;
 	cpp_dev->num_buffq = 0;
 }
@@ -1693,7 +1694,7 @@ static int msm_cpp_notify_frame_done(struct cpp_device *cpp_dev,
 	frame_qcmd = msm_dequeue(queue, list_frame, POP_FRONT);
 	if (frame_qcmd) {
 		processed_frame = frame_qcmd->command;
-		do_gettimeofday(&(processed_frame->out_time));
+		cam_get_realtime(&processed_frame->out_time);
 		kfree(frame_qcmd);
 		event_qcmd = kzalloc(sizeof(struct msm_queue_cmd), GFP_ATOMIC);
 		if (!event_qcmd) {
@@ -2036,7 +2037,7 @@ error:
 	pr_debug("%s:%d] exit\n", __func__, __LINE__);
 }
 
-static void cpp_timer_callback(unsigned long data)
+static void cpp_timer_callback(struct timer_list *timer)
 {
 	struct msm_cpp_work_t *work =
 		cpp_timer.data.cpp_dev->work;
@@ -2132,7 +2133,7 @@ static int msm_cpp_send_frame_to_hardware(struct cpp_device *cpp_dev,
 		}
 		msm_cpp_write(MSM_CPP_MSG_ID_TRAILER, cpp_dev->base);
 
-		do_gettimeofday(&(process_frame->in_time));
+		cam_get_realtime(&process_frame->in_time);
 		rc = 0;
 	} else {
 		pr_err("process queue full. drop frame\n");
@@ -3682,7 +3683,6 @@ STREAM_BUFF_END:
 		break;
 	case VIDIOC_MSM_CPP_IOMMU_ATTACH: {
 		if (cpp_dev->iommu_state == CPP_IOMMU_STATE_DETACHED) {
-			int32_t stall_disable;
 			struct msm_camera_smmu_attach_type cpp_attach_info;
 
 			if (ioctl_ptr->len !=
@@ -3699,24 +3699,17 @@ STREAM_BUFF_END:
 				break;
 			}
 
-			cpp_dev->security_mode = cpp_attach_info.attach;
-			stall_disable = 1;
-			/* disable smmu stall on fault */
-			cam_smmu_set_attr(cpp_dev->iommu_hdl,
-				DOMAIN_ATTR_CB_STALL_DISABLE, &stall_disable);
-			if (cpp_dev->security_mode == SECURE_MODE) {
-				rc = cam_smmu_ops(cpp_dev->iommu_hdl,
-					CAM_SMMU_ATTACH_SEC_CPP);
-			} else {
-				rc = cam_smmu_ops(cpp_dev->iommu_hdl,
-					CAM_SMMU_ATTACH);
+			if (cpp_attach_info.attach == SECURE_MODE) {
+				rc = -EOPNOTSUPP;
+				break;
 			}
+			rc = cam_smmu_ops(cpp_dev->iommu_hdl, CAM_SMMU_ATTACH);
 			if (rc < 0) {
 				pr_err("%s:%diommu_attach_device failed\n",
 					__func__, __LINE__);
-				rc = -EINVAL;
 				break;
 			}
+			cpp_dev->security_mode = cpp_attach_info.attach;
 			cpp_dev->iommu_state = CPP_IOMMU_STATE_ATTACHED;
 		} else {
 			pr_err("%s:%d IOMMMU attach triggered in invalid state\n",
@@ -4571,6 +4564,9 @@ static int cpp_probe(struct platform_device *pdev)
 	int rc = 0;
 	int i = 0;
 
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
+
 	CPP_DBG("E");
 
 	cpp_dev = kzalloc(sizeof(struct cpp_device), GFP_KERNEL);
@@ -4697,7 +4693,11 @@ static int cpp_probe(struct platform_device *pdev)
 	cpp_dev->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_CPP;
 	cpp_dev->msm_sd.sd.entity.name = pdev->name;
 	cpp_dev->msm_sd.close_seq = MSM_SD_CLOSE_3RD_CATEGORY;
-	msm_sd_register(&cpp_dev->msm_sd);
+	rc = msm_sd_register(&cpp_dev->msm_sd);
+	if (rc) {
+		cpp_release_hardware(cpp_dev);
+		goto bus_de_init;
+	}
 	msm_cam_copy_v4l2_subdev_fops(&msm_cpp_v4l2_subdev_fops);
 	msm_cpp_v4l2_subdev_fops.unlocked_ioctl = msm_cpp_subdev_fops_ioctl;
 #ifdef CONFIG_COMPAT
@@ -4740,8 +4740,7 @@ static int cpp_probe(struct platform_device *pdev)
 	atomic_set(&cpp_timer.used, 0);
 	/* install timer for cpp timeout */
 	CPP_DBG("Installing cpp_timer\n");
-	setup_timer(&cpp_timer.cpp_timer,
-		cpp_timer_callback, (unsigned long)&cpp_timer);
+	timer_setup(&cpp_timer.cpp_timer, cpp_timer_callback, 0);
 	cpp_dev->fw_name_bin = NULL;
 	cpp_dev->max_timeout_trial_cnt = MSM_CPP_MAX_TIMEOUT_TRIAL;
 

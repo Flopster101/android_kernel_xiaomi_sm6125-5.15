@@ -719,7 +719,7 @@ static int msm_isp_put_buf(struct msm_isp_buf_mgr *buf_mgr,
 
 static int msm_isp_buf_divert(struct msm_isp_buf_mgr *buf_mgr,
 	uint32_t bufq_handle, uint32_t buf_index,
-	struct timeval *tv, uint32_t frame_id)
+	struct __kernel_old_timeval *tv, uint32_t frame_id)
 {
 	unsigned long flags;
 	struct msm_isp_bufq *bufq = NULL;
@@ -757,7 +757,7 @@ static int msm_isp_buf_divert(struct msm_isp_buf_mgr *buf_mgr,
 
 static int msm_isp_buf_err(struct msm_isp_buf_mgr *buf_mgr,
 	uint32_t bufq_handle, uint32_t buf_index,
-	struct timeval *tv, uint32_t frame_id, uint32_t output_format)
+	struct __kernel_old_timeval *tv, uint32_t frame_id, uint32_t output_format)
 {
 	int rc = 0;
 	unsigned long flags;
@@ -813,7 +813,7 @@ done:
 
 static int msm_isp_buf_done(struct msm_isp_buf_mgr *buf_mgr,
 	uint32_t bufq_handle, uint32_t buf_index,
-	struct timeval *tv, uint32_t frame_id, uint32_t output_format)
+	struct __kernel_old_timeval *tv, uint32_t frame_id, uint32_t output_format)
 {
 	int rc = 0;
 	unsigned long flags;
@@ -868,7 +868,7 @@ done:
 
 static int msm_isp_flush_buf(struct msm_isp_buf_mgr *buf_mgr,
 	uint32_t bufq_handle, enum msm_isp_buffer_flush_t flush_type,
-	struct timeval *tv, uint32_t frame_id)
+	struct __kernel_old_timeval *tv, uint32_t frame_id)
 {
 	int i;
 	struct msm_isp_bufq *bufq = NULL;
@@ -1242,25 +1242,17 @@ int msm_isp_smmu_attach(struct msm_isp_buf_mgr *buf_mgr,
 {
 	struct msm_vfe_smmu_attach_cmd *cmd = arg;
 	int rc = 0;
-	int32_t stall_disable = 1;
 
 	pr_debug("%s: cmd->security_mode : %d\n", __func__, cmd->security_mode);
 
+	if (cmd->iommu_attach_mode == IOMMU_ATTACH &&
+	    cmd->security_mode == SECURE_MODE)
+		return -EOPNOTSUPP;
+
 	mutex_lock(&buf_mgr->lock);
 	if (cmd->iommu_attach_mode == IOMMU_ATTACH) {
-		/* disable smmu stall on fault */
-		cam_smmu_set_attr(buf_mgr->iommu_hdl,
-			DOMAIN_ATTR_CB_STALL_DISABLE, &stall_disable);
-		/*
-		 * Call hypervisor thru scm call to notify secure or
-		 * non-secure mode
-		 */
 		if (buf_mgr->attach_ref_cnt == 0) {
-			if (cmd->security_mode == SECURE_MODE)
-				rc = cam_smmu_ops(buf_mgr->iommu_hdl,
-					CAM_SMMU_ATTACH_SEC_VFE_NS_STATS);
-			else
-				rc = cam_smmu_ops(buf_mgr->iommu_hdl,
+			rc = cam_smmu_ops(buf_mgr->iommu_hdl,
 					CAM_SMMU_ATTACH);
 			if (rc < 0) {
 				pr_err("%s: img smmu attach error, rc :%d\n",
@@ -1269,20 +1261,17 @@ int msm_isp_smmu_attach(struct msm_isp_buf_mgr *buf_mgr,
 			}
 			buf_mgr->secure_enable = cmd->security_mode;
 		}
-		buf_mgr->attach_ref_cnt++;
 		rc = msm_isp_buf_get_scratch(buf_mgr);
 		if (rc)
 			goto err2;
+		buf_mgr->attach_ref_cnt++;
 	}
 
 	mutex_unlock(&buf_mgr->lock);
 	return rc;
 
 err2:
-	if (buf_mgr->secure_enable == SECURE_MODE)
-		cam_smmu_ops(buf_mgr->iommu_hdl,
-				CAM_SMMU_DETACH_SEC_VFE_NS_STATS);
-	else
+	if (!buf_mgr->attach_ref_cnt)
 		cam_smmu_ops(buf_mgr->iommu_hdl, CAM_SMMU_DETACH);
 err1:
 	mutex_unlock(&buf_mgr->lock);

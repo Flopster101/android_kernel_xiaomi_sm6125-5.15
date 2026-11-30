@@ -469,7 +469,7 @@ static void isp_vma_close(struct vm_area_struct *vma)
 	pr_debug("%s: close called\n", __func__);
 }
 
-static int isp_vma_fault(struct vm_fault *vmf)
+static vm_fault_t isp_vma_fault(struct vm_fault *vmf)
 {
 	struct page *page;
 	struct vfe_device *vfe_dev = vmf->vma->vm_private_data;
@@ -487,8 +487,9 @@ static int isp_vma_fault(struct vm_fault *vmf)
 		isp_page->kernel_sofid =
 			vfe_dev->axi_data.src_info[VFE_PIX_0].frame_id;
 		isp_page->vfeid = vfe_dev->pdev->id;
+		return 0;
 	}
-	return 0;
+	return VM_FAULT_SIGBUS;
 }
 
 static const struct vm_operations_struct isp_vm_ops = {
@@ -641,6 +642,9 @@ int vfe_hw_probe(struct platform_device *pdev)
 	const struct of_device_id *match_dev;
 	int rc = 0;
 	struct msm_vfe_hardware_info *hw_info;
+
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
 
 	vfe_dev = kzalloc(sizeof(struct vfe_device), GFP_KERNEL);
 	if (!vfe_dev) {

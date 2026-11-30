@@ -12,6 +12,8 @@
 
 #define pr_fmt(fmt) "CAM-BUFMGR %s:%d " fmt, __func__, __LINE__
 
+#include <linux/dma-buf.h>
+
 #include "msm_generic_buf_mgr.h"
 
 static struct msm_buf_mngr_device *msm_buf_mngr_dev;
@@ -225,7 +227,7 @@ static int32_t msm_generic_buf_mngr_flush(
 	unsigned long flags;
 	struct msm_get_bufs *bufs, *save;
 	int32_t ret = -EINVAL;
-	struct timeval ts;
+	struct __kernel_old_timeval ts = { };
 
 	spin_lock_irqsave(&buf_mngr_dev->buf_q_spinlock, flags);
 	/*
@@ -252,71 +254,33 @@ static int32_t msm_generic_buf_mngr_flush(
 	return ret;
 }
 
-static int32_t msm_buf_mngr_find_cont_stream(struct msm_buf_mngr_device *dev,
-					     uint32_t *cnt, uint32_t *tstream,
-					     struct msm_sd_close_ioctl *session)
+static void msm_buf_mngr_unmap_cont(struct dma_buf *dmabuf,
+				   struct dma_buf_map *map)
 {
-	struct msm_buf_mngr_user_buf_cont_info *cont_bufs, *cont_save;
-	int32_t ret = -1;
-
-	list_for_each_entry_safe(cont_bufs,
-		cont_save, &dev->cont_qhead, entry) {
-		if (cont_bufs->sessid == session->session) {
-			*cnt = cont_bufs->cnt;
-			*tstream = cont_bufs->strid;
-			return 0;
-		}
-	}
-	return ret;
+	dma_buf_vunmap(dmabuf, map);
+	if (dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL))
+		pr_err("Failed to end DMA-BUF CPU access\n");
+	dma_buf_put(dmabuf);
 }
 
-static void msm_buf_mngr_contq_listdel(struct msm_buf_mngr_device *dev,
-				     uint32_t session, int32_t stream,
-				     bool unmap, uint32_t cnt)
+static bool msm_buf_mngr_contq_listdel(struct msm_buf_mngr_device *dev,
+				     uint32_t session, const uint32_t *stream)
 {
-	int rc;
-	struct msm_buf_mngr_user_buf_cont_info *cont_bufs, *cont_save;
+	struct msm_buf_mngr_user_buf_cont_info *buf, *save;
+	bool found = false;
 
-	list_for_each_entry_safe_reverse(cont_bufs,
-		cont_save, &dev->cont_qhead, entry) {
-		if ((cont_bufs->sessid == session) &&
-		(cont_bufs->strid == stream)) {
-			if (cnt == 1 && unmap == 1) {
-				/* dma_buf_vunmap ignored vaddr(2nd argument) */
-				dma_buf_vunmap(cont_bufs->dmabuf,
-					cont_bufs->paddr);
-				rc = dma_buf_end_cpu_access(cont_bufs->dmabuf,
-					DMA_BIDIRECTIONAL);
-				if (rc) {
-					pr_err("Failed in end cpu access, dmabuf=%pK",
-						cont_bufs->dmabuf);
-					return;
-				}
-				dma_buf_put(cont_bufs->dmabuf);
-			}
-			list_del_init(&cont_bufs->entry);
-			kfree(cont_bufs);
-			cnt--;
-		}
+	list_for_each_entry_safe_reverse(buf, save, &dev->cont_qhead, entry) {
+		if (buf->sessid != session || (stream && buf->strid != *stream))
+			continue;
+
+		/* The first buffer owns the mapping shared by the stream. */
+		if (buf->dmabuf)
+			msm_buf_mngr_unmap_cont(buf->dmabuf, &buf->map);
+		list_del_init(&buf->entry);
+		kfree(buf);
+		found = true;
 	}
-	if (cnt != 0)
-		pr_err("Buffers pending cnt = %d\n", cnt);
-}
-
-static void msm_buf_mngr_contq_cleanup(struct msm_buf_mngr_device *dev,
-				     struct msm_sd_close_ioctl *session)
-{
-	int32_t stream = -1, found = -1;
-	uint32_t cnt = 0;
-
-	do {
-		found = msm_buf_mngr_find_cont_stream(dev, &cnt,
-			&stream, session);
-		if (found == -1)
-			break;
-		msm_buf_mngr_contq_listdel(dev, session->session,
-			stream, 1, cnt);
-	} while (found == 0);
+	return found;
 }
 
 static void msm_buf_mngr_sd_shutdown(struct msm_buf_mngr_device *dev,
@@ -346,8 +310,7 @@ static void msm_buf_mngr_sd_shutdown(struct msm_buf_mngr_device *dev,
 	}
 	spin_unlock_irqrestore(&dev->buf_q_spinlock, flags);
 	mutex_lock(&dev->cont_mutex);
-	if (!list_empty(&dev->cont_qhead))
-		msm_buf_mngr_contq_cleanup(dev, session);
+	msm_buf_mngr_contq_listdel(dev, session->session, NULL);
 	mutex_unlock(&dev->cont_mutex);
 }
 
@@ -355,15 +318,19 @@ static int msm_buf_mngr_handle_cont_cmd(struct msm_buf_mngr_device *dev,
 					struct msm_buf_mngr_main_cont_info
 					*cont_cmd)
 {
-	int rc = 0, i = 0;
+	int rc = 0;
+	uint32_t i;
 	struct dma_buf *dmabuf = NULL;
+	struct dma_buf_map map;
 	struct msm_camera_user_buf_cont_t *iaddr, *temp_addr;
 	struct msm_buf_mngr_user_buf_cont_info *new_entry, *bufs, *save;
 	size_t size;
+	LIST_HEAD(entries);
 
 	if ((cont_cmd->cmd >= MSM_CAMERA_BUF_MNGR_CONT_MAX) ||
 		(cont_cmd->cmd < 0) ||
 		(cont_cmd->cnt > VB2_MAX_FRAME) ||
+		(cont_cmd->cmd == MSM_CAMERA_BUF_MNGR_CONT_MAP && !cont_cmd->cnt) ||
 		(cont_cmd->cont_fd < 0)) {
 		pr_debug("Invalid arg passed Cmd:%d, cnt:%d, fd:%d\n",
 			cont_cmd->cmd, cont_cmd->cnt,
@@ -400,31 +367,28 @@ static int msm_buf_mngr_handle_cont_cmd(struct msm_buf_mngr_device *dev,
 			cont_cmd->cnt))) {
 			pr_err("Invalid or zero size ION buffer %zu\n", size);
 			rc = -EINVAL;
-			goto free_ion_handle;
+			goto put_dmabuf;
 		}
-		/* iaddr = ion_map_kernel(dev->ion_client, ion_handle);
-		 *if (IS_ERR_OR_NULL(iaddr)) {
-		 *	pr_err("Mapping cont buff failed\n");
-		 *	rc = -EINVAL;
-		 *	goto free_ion_handle;
-		 *}
-		 */
 		rc = dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
 		if (rc) {
 			pr_err("dma begin access failed rc=%d", rc);
-			return rc;
+			goto put_dmabuf;
 		}
-		iaddr = dma_buf_vmap(dmabuf);
-		if (IS_ERR_OR_NULL(iaddr)) {
+		rc = dma_buf_vmap(dmabuf, &map);
+		if (rc) {
 			pr_err("dma_buf_vmap failed\n");
-			rc = -EINVAL;
-			goto free_ion_handle;
+			goto end_cpu_access;
 		}
+		if (map.is_iomem) {
+			rc = -EINVAL;
+			goto free_list;
+		}
+		iaddr = map.vaddr;
 		for (i = 0; i < cont_cmd->cnt; i++) {
 			temp_addr = iaddr + i;
 			if (temp_addr->buf_cnt >
 				MSM_CAMERA_MAX_USER_BUFF_CNT) {
-				pr_err("%s:Invalid buf_cnt:%d for cont:%d\n",
+				pr_err("%s:Invalid buf_cnt:%u for cont:%u\n",
 					__func__, temp_addr->buf_cnt, i);
 				rc = -EINVAL;
 				goto free_list;
@@ -442,17 +406,18 @@ static int msm_buf_mngr_handle_cont_cmd(struct msm_buf_mngr_device *dev,
 			new_entry->strid = cont_cmd->stream_id;
 			new_entry->index = i;
 			new_entry->main_fd = cont_cmd->cont_fd;
-			new_entry->dmabuf = dmabuf;
-			new_entry->cnt = cont_cmd->cnt;
+			if (!i) {
+				new_entry->dmabuf = dmabuf;
+				new_entry->map = map;
+			}
 			new_entry->paddr = temp_addr;
-			list_add_tail(&new_entry->entry, &dev->cont_qhead);
+			list_add_tail(&new_entry->entry, &entries);
 		}
+		list_splice_tail_init(&entries, &dev->cont_qhead);
 		goto end;
 	} else if (cont_cmd->cmd == MSM_CAMERA_BUF_MNGR_CONT_UNMAP) {
-		if (!list_empty(&dev->cont_qhead)) {
-			msm_buf_mngr_contq_listdel(dev, cont_cmd->session_id,
-				cont_cmd->stream_id, 1, cont_cmd->cnt);
-		} else {
+		if (!msm_buf_mngr_contq_listdel(dev, cont_cmd->session_id,
+					      &cont_cmd->stream_id)) {
 			pr_err("Nothing mapped for %d,%d\n",
 				cont_cmd->session_id, cont_cmd->stream_id);
 			rc = -EINVAL;
@@ -461,21 +426,15 @@ static int msm_buf_mngr_handle_cont_cmd(struct msm_buf_mngr_device *dev,
 	}
 
 free_list:
-	if (i != 0) {
-		if (!list_empty(&dev->cont_qhead)) {
-			msm_buf_mngr_contq_listdel(dev, cont_cmd->session_id,
-				cont_cmd->stream_id, 0, i);
-		}
+	list_for_each_entry_safe(bufs, save, &entries, entry) {
+		list_del(&bufs->entry);
+		kfree(bufs);
 	}
-	// ion_unmap_kernel(dev->ion_client, ion_handle);
-	dma_buf_vunmap(dmabuf, iaddr);
-	rc = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-	if (rc) {
-		pr_err("Failed in end cpu access, dmabuf=%pK", dmabuf);
-		return rc;
-	}
-free_ion_handle:
-	// ion_free(dev->ion_client, ion_handle);
+	dma_buf_vunmap(dmabuf, &map);
+end_cpu_access:
+	if (dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL))
+		pr_err("Failed to end DMA-BUF CPU access\n");
+put_dmabuf:
 	dma_buf_put(dmabuf);
 end:
 	mutex_unlock(&dev->cont_mutex);
@@ -883,7 +842,7 @@ static long msm_buf_subdev_fops_ioctl(struct file *file,
 	return video_usercopy(file, cmd, arg, msm_bmgr_subdev_do_ioctl);
 }
 
-static int32_t __init msm_buf_mngr_init(void)
+int msm_buf_mngr_init(void)
 {
 	int32_t rc = 0;
 
@@ -913,10 +872,17 @@ static int32_t __init msm_buf_mngr_init(void)
 	msm_buf_mngr_dev->subdev.sd.internal_ops =
 		&msm_generic_buf_mngr_subdev_internal_ops;
 	msm_buf_mngr_dev->subdev.close_seq = MSM_SD_CLOSE_4TH_CATEGORY;
+	INIT_LIST_HEAD(&msm_buf_mngr_dev->buf_qhead);
+	spin_lock_init(&msm_buf_mngr_dev->buf_q_spinlock);
+	mutex_init(&msm_buf_mngr_dev->cont_mutex);
+	INIT_LIST_HEAD(&msm_buf_mngr_dev->cont_qhead);
+
 	rc = msm_sd_register(&msm_buf_mngr_dev->subdev);
 	if (rc != 0) {
-		pr_err("%s: msm_sd_register error = %d\n", __func__, rc);
-		goto end;
+		media_entity_cleanup(&msm_buf_mngr_dev->subdev.sd.entity);
+		kfree(msm_buf_mngr_dev);
+		msm_buf_mngr_dev = NULL;
+		return rc;
 	}
 
 	msm_buf_mngr_dev->subdev.sd.devnode->fops = &msm_buf_v4l2_subdev_fops;
@@ -924,24 +890,8 @@ static int32_t __init msm_buf_mngr_init(void)
 	v4l2_subdev_notify(&msm_buf_mngr_dev->subdev.sd, MSM_SD_NOTIFY_REQ_CB,
 		&msm_buf_mngr_dev->vb2_ops);
 
-	INIT_LIST_HEAD(&msm_buf_mngr_dev->buf_qhead);
-	spin_lock_init(&msm_buf_mngr_dev->buf_q_spinlock);
-
-	mutex_init(&msm_buf_mngr_dev->cont_mutex);
-	INIT_LIST_HEAD(&msm_buf_mngr_dev->cont_qhead);
-
-end:
-	return rc;
+	return 0;
 }
 
-static void __exit msm_buf_mngr_exit(void)
-{
-	msm_sd_unregister(&msm_buf_mngr_dev->subdev);
-	mutex_destroy(&msm_buf_mngr_dev->cont_mutex);
-	kfree(msm_buf_mngr_dev);
-}
-
-module_init(msm_buf_mngr_init);
-module_exit(msm_buf_mngr_exit);
 MODULE_DESCRIPTION("MSM Buffer Manager");
 MODULE_LICENSE("GPL v2");

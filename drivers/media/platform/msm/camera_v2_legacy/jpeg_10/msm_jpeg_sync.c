@@ -298,8 +298,8 @@ static int msm_jpeg_framedone_irq(struct msm_jpeg_device *pgmn_dev,
 	return rc;
 }
 
-static int msm_jpeg_evt_get(struct msm_jpeg_device *pgmn_dev,
-	void __user *to)
+static int msm_jpeg_evt_get_kernel(struct msm_jpeg_device *pgmn_dev,
+	struct msm_jpeg_ctrl_cmd *cmd)
 {
 	struct msm_jpeg_core_buf *buf_p;
 	struct msm_jpeg_ctrl_cmd ctrl_cmd;
@@ -328,6 +328,18 @@ static int msm_jpeg_evt_get(struct msm_jpeg_device *pgmn_dev,
 	JPEG_DBG("%s:%d] 0x%08lx %d\n", __func__, __LINE__,
 		(unsigned long) ctrl_cmd.value, ctrl_cmd.len);
 
+	*cmd = ctrl_cmd;
+	return 0;
+}
+
+static int msm_jpeg_evt_get(struct msm_jpeg_device *pgmn_dev,
+	void __user *to)
+{
+	struct msm_jpeg_ctrl_cmd ctrl_cmd;
+	int rc = msm_jpeg_evt_get_kernel(pgmn_dev, &ctrl_cmd);
+
+	if (rc < 0)
+		return rc;
 	if (copy_to_user(to, &ctrl_cmd, sizeof(ctrl_cmd))) {
 		JPEG_PR_ERR("%s:%d]\n", __func__, __LINE__);
 		return -EFAULT;
@@ -405,8 +417,8 @@ static int msm_jpeg_we_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
 	return rc;
 }
 
-static int msm_jpeg_output_get(struct msm_jpeg_device *pgmn_dev,
-	void __user *to)
+static int msm_jpeg_output_get_kernel(struct msm_jpeg_device *pgmn_dev,
+	struct msm_jpeg_buf *cmd)
 {
 	struct msm_jpeg_core_buf *buf_p;
 	struct msm_jpeg_buf buf_cmd;
@@ -429,6 +441,18 @@ static int msm_jpeg_output_get(struct msm_jpeg_device *pgmn_dev,
 	JPEG_DBG("%s:%d] 0x%08lx %d\n", __func__, __LINE__,
 		(unsigned long) buf_cmd.vaddr, buf_cmd.y_len);
 
+	*cmd = buf_cmd;
+	return 0;
+}
+
+static int msm_jpeg_output_get(struct msm_jpeg_device *pgmn_dev,
+	void __user *to)
+{
+	struct msm_jpeg_buf buf_cmd;
+	int rc = msm_jpeg_output_get_kernel(pgmn_dev, &buf_cmd);
+
+	if (rc < 0)
+		return rc;
 	if (copy_to_user(to, &buf_cmd, sizeof(buf_cmd))) {
 		JPEG_PR_ERR("%s:%d]", __func__, __LINE__);
 		return -EFAULT;
@@ -456,23 +480,16 @@ static inline int msm_jpeg_add_u32_check(uint32_t *p, uint32_t n, uint32_t *res)
 	return 0;
 }
 
-static int msm_jpeg_output_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
-	void __user *arg)
+static int msm_jpeg_output_buf_enqueue_kernel(struct msm_jpeg_device *pgmn_dev,
+	const struct msm_jpeg_buf *cmd)
 {
-	struct msm_jpeg_buf buf_cmd;
+	struct msm_jpeg_buf buf_cmd = *cmd;
 	struct msm_jpeg_core_buf *buf_p;
 	uint32_t buf_len_params[10];
 	uint32_t total_len = 0;
 	int n = 0;
 
-	memset(&buf_cmd, 0x0, sizeof(struct msm_jpeg_buf));
-
 	JPEG_DBG("%s:%d] Enter\n", __func__, __LINE__);
-	if (copy_from_user(&buf_cmd, arg, sizeof(struct msm_jpeg_buf))) {
-		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
-		return -EFAULT;
-	}
-
 	buf_len_params[n++] = buf_cmd.y_len;
 	buf_len_params[n++] = buf_cmd.cbcr_len;
 	buf_len_params[n++] = buf_cmd.pln2_len;
@@ -535,6 +552,18 @@ static int msm_jpeg_output_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
+static int msm_jpeg_output_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
+	void __user *arg)
+{
+	struct msm_jpeg_buf buf_cmd;
+
+	if (copy_from_user(&buf_cmd, arg, sizeof(buf_cmd))) {
+		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
+		return -EFAULT;
+	}
+	return msm_jpeg_output_buf_enqueue_kernel(pgmn_dev, &buf_cmd);
+}
+
 /*************** input queue ****************/
 
 static int msm_jpeg_fe_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
@@ -571,8 +600,8 @@ static int msm_jpeg_fe_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
 	return rc;
 }
 
-static int msm_jpeg_input_get(struct msm_jpeg_device *pgmn_dev,
-	void __user *to)
+static int msm_jpeg_input_get_kernel(struct msm_jpeg_device *pgmn_dev,
+	struct msm_jpeg_buf *cmd)
 {
 	struct msm_jpeg_core_buf *buf_p;
 	struct msm_jpeg_buf buf_cmd;
@@ -595,6 +624,18 @@ static int msm_jpeg_input_get(struct msm_jpeg_device *pgmn_dev,
 	JPEG_DBG("%s:%d] 0x%08lx %d\n", __func__, __LINE__,
 		(unsigned long) buf_cmd.vaddr, buf_cmd.y_len);
 
+	*cmd = buf_cmd;
+	return 0;
+}
+
+static int msm_jpeg_input_get(struct msm_jpeg_device *pgmn_dev,
+	void __user *to)
+{
+	struct msm_jpeg_buf buf_cmd;
+	int rc = msm_jpeg_input_get_kernel(pgmn_dev, &buf_cmd);
+
+	if (rc < 0)
+		return rc;
 	if (copy_to_user(to, &buf_cmd, sizeof(buf_cmd))) {
 		JPEG_PR_ERR("%s:%d]\n", __func__, __LINE__);
 		return -EFAULT;
@@ -610,21 +651,15 @@ static int msm_jpeg_input_get_unblock(struct msm_jpeg_device *pgmn_dev)
 	return 0;
 }
 
-static int msm_jpeg_input_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
-	void __user *arg)
+static int msm_jpeg_input_buf_enqueue_kernel(struct msm_jpeg_device *pgmn_dev,
+	const struct msm_jpeg_buf *cmd)
 {
 	struct msm_jpeg_core_buf *buf_p;
-	struct msm_jpeg_buf buf_cmd;
+	struct msm_jpeg_buf buf_cmd = *cmd;
 	uint32_t buf_len_params[10];
 	uint32_t total_len = 0;
 	int n = 0;
 
-	memset(&buf_cmd, 0x0, sizeof(struct msm_jpeg_buf));
-
-	if (copy_from_user(&buf_cmd, arg, sizeof(struct msm_jpeg_buf))) {
-		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
-		return -EFAULT;
-	}
 	buf_len_params[n++] = buf_cmd.y_len;
 	buf_len_params[n++] = buf_cmd.cbcr_len;
 	buf_len_params[n++] = buf_cmd.pln2_len;
@@ -689,6 +724,18 @@ static int msm_jpeg_input_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
 	msm_jpeg_q_in(&pgmn_dev->input_buf_q, buf_p);
 
 	return 0;
+}
+
+static int msm_jpeg_input_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
+	void __user *arg)
+{
+	struct msm_jpeg_buf buf_cmd;
+
+	if (copy_from_user(&buf_cmd, arg, sizeof(buf_cmd))) {
+		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
+		return -EFAULT;
+	}
+	return msm_jpeg_input_buf_enqueue_kernel(pgmn_dev, &buf_cmd);
 }
 
 static int msm_jpeg_irq(int event, void *context, void *data)
@@ -960,21 +1007,15 @@ static int msm_jpeg_start(struct msm_jpeg_device *pgmn_dev, void __user *arg,
 	return rc;
 }
 
-static int msm_jpeg_ioctl_reset(struct msm_jpeg_device *pgmn_dev,
-	void __user *arg)
+static int msm_jpeg_reset_kernel(struct msm_jpeg_device *pgmn_dev,
+	const struct msm_jpeg_ctrl_cmd *ctrl_cmd)
 {
 	int rc;
-	struct msm_jpeg_ctrl_cmd ctrl_cmd, *p_ctrl_cmd;
 
 	JPEG_DBG("%s:%d] Enter\n", __func__, __LINE__);
-	p_ctrl_cmd = &ctrl_cmd;
 
 	if (pgmn_dev->state == MSM_JPEG_INIT) {
-		if (copy_from_user(&ctrl_cmd, arg, sizeof(ctrl_cmd))) {
-			JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
-			return -EFAULT;
-		}
-		pgmn_dev->op_mode = p_ctrl_cmd->type;
+		pgmn_dev->op_mode = ctrl_cmd->type;
 
 		rc = msm_jpeg_core_reset(pgmn_dev, pgmn_dev->op_mode,
 			pgmn_dev->base, pgmn_dev->res_size);
@@ -984,6 +1025,23 @@ static int msm_jpeg_ioctl_reset(struct msm_jpeg_device *pgmn_dev,
 		rc = -1;
 	}
 	return rc;
+}
+
+static int msm_jpeg_ioctl_reset(struct msm_jpeg_device *pgmn_dev,
+	void __user *arg)
+{
+	struct msm_jpeg_ctrl_cmd ctrl_cmd;
+
+	if (pgmn_dev->state != MSM_JPEG_INIT) {
+		JPEG_PR_ERR("%s:%d] JPEG not been initialized Wrong state\n",
+			__func__, __LINE__);
+		return -1;
+	}
+	if (copy_from_user(&ctrl_cmd, arg, sizeof(ctrl_cmd))) {
+		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
+		return -EFAULT;
+	}
+	return msm_jpeg_reset_kernel(pgmn_dev, &ctrl_cmd);
 }
 
 static int msm_jpeg_ioctl_test_dump_region(struct msm_jpeg_device *pgmn_dev,
@@ -1115,51 +1173,49 @@ static int msm_jpeg_put_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
 	return 0;
 }
 
+static void msm_jpeg_convert_hw_cmd_to32(struct msm_jpeg_hw_cmd32 *phw_cmd32,
+	struct msm_jpeg_hw_cmd *phw_cmd)
+{
+	phw_cmd32->type   = phw_cmd->type;
+	phw_cmd32->n      = phw_cmd->n;
+	phw_cmd32->offset = phw_cmd->offset;
+	phw_cmd32->mask   = phw_cmd->mask;
+	phw_cmd32->data   = phw_cmd->data;
+}
+
 static int msm_jpeg_put_hw_cmd32(void __user *arg,
-	struct msm_jpeg_hw_cmd *phw_cmd, int copy)
+	struct msm_jpeg_hw_cmd *phw_cmd)
 {
 	struct msm_jpeg_hw_cmd32 hw_cmd32;
-	struct msm_jpeg_hw_cmd32 *phw_cmd32;
 
-	phw_cmd32 = (__force struct msm_jpeg_hw_cmd32 *) arg;
-	if (copy)
-		phw_cmd32 = &hw_cmd32;
-
-
-	phw_cmd32->type   =  phw_cmd->type;
-	phw_cmd32->n      =  phw_cmd->n;
-	phw_cmd32->offset =  phw_cmd->offset;
-	phw_cmd32->mask   =  phw_cmd->mask;
-	phw_cmd32->data   =  phw_cmd->data;
-
-	if (copy && copy_to_user(arg, &hw_cmd32, sizeof(hw_cmd32))) {
+	msm_jpeg_convert_hw_cmd_to32(&hw_cmd32, phw_cmd);
+	if (copy_to_user(arg, &hw_cmd32, sizeof(hw_cmd32))) {
 		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
 		return -EFAULT;
 	}
 
 	return 0;
 }
-static int msm_jpeg_get_hw_cmd32(struct msm_jpeg_hw_cmd *phw_cmd,
-	void __user *arg, int copy)
+static void msm_jpeg_convert_hw_cmd_from32(struct msm_jpeg_hw_cmd *phw_cmd,
+	struct msm_jpeg_hw_cmd32 *phw_cmd32)
 {
-	struct msm_jpeg_hw_cmd32 hw_cmd32;
-	struct msm_jpeg_hw_cmd32 *phw_cmd32;
-
-	if (copy) {
-		phw_cmd32 = &hw_cmd32;
-		if (copy_from_user(&hw_cmd32, arg, sizeof(hw_cmd32))) {
-			JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
-			return -EFAULT;
-		}
-	} else {
-		phw_cmd32 = (__force struct msm_jpeg_hw_cmd32 *) arg;
-	}
 	phw_cmd->type   = phw_cmd32->type;
 	phw_cmd->n      = phw_cmd32->n;
 	phw_cmd->offset = phw_cmd32->offset;
 	phw_cmd->mask   = phw_cmd32->mask;
 	phw_cmd->data   = phw_cmd32->data;
+}
 
+static int msm_jpeg_get_hw_cmd32(struct msm_jpeg_hw_cmd *phw_cmd,
+	void __user *arg)
+{
+	struct msm_jpeg_hw_cmd32 hw_cmd32;
+
+	if (copy_from_user(&hw_cmd32, arg, sizeof(hw_cmd32))) {
+		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
+		return -EFAULT;
+	}
+	msm_jpeg_convert_hw_cmd_from32(phw_cmd, &hw_cmd32);
 	return 0;
 }
 static int msm_jpeg_ioctl_hw_cmds32(struct msm_jpeg_device *pgmn_dev,
@@ -1210,7 +1266,7 @@ static int msm_jpeg_ioctl_hw_cmds32(struct msm_jpeg_device *pgmn_dev,
 
 		src = &phw_cmds32->hw_cmd[m];
 		dst = &(phw_cmds)->hw_cmd[m];
-		msm_jpeg_get_hw_cmd32(dst, (void __user *)src, 0);
+		msm_jpeg_convert_hw_cmd_from32(dst, src);
 	}
 
 	is_copy_to_user = msm_jpeg_hw_exec_cmds(phw_cmds->hw_cmd,
@@ -1226,7 +1282,7 @@ static int msm_jpeg_ioctl_hw_cmds32(struct msm_jpeg_device *pgmn_dev,
 			dst = &phw_cmds32->hw_cmd[m];
 			src = &phw_cmds->hw_cmd[m];
 
-			msm_jpeg_put_hw_cmd32((void __user *)dst, src, 0);
+			msm_jpeg_convert_hw_cmd_to32(dst, src);
 		}
 		if (copy_to_user(arg, phw_cmds32, len32)) {
 			JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
@@ -1251,7 +1307,7 @@ static int msm_jpeg_ioctl_hw_cmd32(struct msm_jpeg_device *pgmn_dev,
 	struct msm_jpeg_hw_cmd hw_cmd;
 	int is_copy_to_user;
 
-	if (msm_jpeg_get_hw_cmd32(&hw_cmd, (void __user *)arg, 1)) {
+	if (msm_jpeg_get_hw_cmd32(&hw_cmd, arg)) {
 		JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
 		return -EFAULT;
 	}
@@ -1263,7 +1319,7 @@ static int msm_jpeg_ioctl_hw_cmd32(struct msm_jpeg_device *pgmn_dev,
 		hw_cmd.mask, hw_cmd.data, (unsigned long) hw_cmd.pdata);
 
 	if (is_copy_to_user >= 0) {
-		if (msm_jpeg_put_hw_cmd32((void __user *)arg, &hw_cmd, 1)) {
+		if (msm_jpeg_put_hw_cmd32(arg, &hw_cmd)) {
 			JPEG_PR_ERR("%s:%d] failed\n", __func__, __LINE__);
 			return -EFAULT;
 		}
@@ -1278,11 +1334,8 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 	unsigned int cmd, unsigned long arg)
 {
 	int rc = 0;
-	struct msm_jpeg_ctrl_cmd *pctrl_cmd = NULL, ctrl_cmd = {0};
+	struct msm_jpeg_ctrl_cmd ctrl_cmd = {0};
 	struct msm_jpeg_buf jpeg_buf = {0};
-	mm_segment_t old_fs;
-
-	old_fs = get_fs();
 
 	switch (cmd) {
 	case MSM_JPEG_IOCTL_GET_HW_VERSION:
@@ -1304,10 +1357,7 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 		if (rc < 0)
 			break;
 
-		set_fs(KERNEL_DS);
-		rc = msm_jpeg_ioctl_reset(pgmn_dev, (void __user *) &ctrl_cmd);
-		set_fs(old_fs);
-		kfree(pctrl_cmd);
+		rc = msm_jpeg_reset_kernel(pgmn_dev, &ctrl_cmd);
 		break;
 
 	case MSM_JPEG_IOCTL_STOP:
@@ -1339,10 +1389,7 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 		rc = msm_jpeg_get_jpeg_buf32(&jpeg_buf, (void __user *) arg);
 		if (rc < 0)
 			break;
-		set_fs(KERNEL_DS);
-		rc = msm_jpeg_input_buf_enqueue(pgmn_dev,
-			(void __user *) &jpeg_buf);
-		set_fs(old_fs);
+		rc = msm_jpeg_input_buf_enqueue_kernel(pgmn_dev, &jpeg_buf);
 		break;
 
 	case MSM_JPEG_IOCTL_INPUT_GET:
@@ -1350,9 +1397,7 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 		break;
 
 	case MSM_JPEG_IOCTL_INPUT_GET32:
-		set_fs(KERNEL_DS);
-		rc = msm_jpeg_input_get(pgmn_dev, (void __user *) &jpeg_buf);
-		set_fs(old_fs);
+		rc = msm_jpeg_input_get_kernel(pgmn_dev, &jpeg_buf);
 		if (rc < 0)
 			break;
 		rc = msm_jpeg_put_jpeg_buf32(&jpeg_buf, (void __user *) arg);
@@ -1372,10 +1417,7 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 		rc = msm_jpeg_get_jpeg_buf32(&jpeg_buf, (void __user *) arg);
 		if (rc < 0)
 			break;
-		set_fs(KERNEL_DS);
-		rc = msm_jpeg_output_buf_enqueue(pgmn_dev,
-			(void __user *) &jpeg_buf);
-		set_fs(old_fs);
+		rc = msm_jpeg_output_buf_enqueue_kernel(pgmn_dev, &jpeg_buf);
 		break;
 
 	case MSM_JPEG_IOCTL_OUTPUT_GET:
@@ -1383,9 +1425,7 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 		break;
 
 	case MSM_JPEG_IOCTL_OUTPUT_GET32:
-		set_fs(KERNEL_DS);
-		rc = msm_jpeg_output_get(pgmn_dev, (void __user *) &jpeg_buf);
-		set_fs(old_fs);
+		rc = msm_jpeg_output_get_kernel(pgmn_dev, &jpeg_buf);
 		if (rc < 0)
 			break;
 		rc = msm_jpeg_put_jpeg_buf32(&jpeg_buf, (void __user *) arg);
@@ -1400,12 +1440,10 @@ long __msm_jpeg_compat_ioctl(struct msm_jpeg_device *pgmn_dev,
 		break;
 
 	case MSM_JPEG_IOCTL_EVT_GET32:
-		set_fs(KERNEL_DS);
-		rc = msm_jpeg_evt_get(pgmn_dev, (void __user *) &ctrl_cmd);
-		set_fs(old_fs);
+		rc = msm_jpeg_evt_get_kernel(pgmn_dev, &ctrl_cmd);
 		if (rc < 0)
 			break;
-		msm_jpeg_put_ctrl_cmd32(&ctrl_cmd, (void __user *) arg);
+		rc = msm_jpeg_put_ctrl_cmd32(&ctrl_cmd, (void __user *) arg);
 		break;
 
 	case MSM_JPEG_IOCTL_EVT_GET_UNBLOCK:

@@ -55,7 +55,6 @@ static spinlock_t msm_eventq_lock;
 static struct pid *msm_pid;
 static spinlock_t msm_pid_lock;
 
-static uint32_t gpu_limit;
 
 /*
  * It takes 20 bytes + NULL character to write the
@@ -89,7 +88,7 @@ static uint32_t gpu_limit;
 			if (node->sd == q_node) {	\
 				__q->len--;				\
 				list_del_init(&node->member);		\
-				kzfree(node);				\
+				kfree_sensitive(node);				\
 				break;					\
 			}						\
 	}							\
@@ -106,7 +105,7 @@ static uint32_t gpu_limit;
 			if (node == q_node) {				\
 				__q->len--;				\
 				list_del_init(&node->member);		\
-				kzfree(node);				\
+				kfree_sensitive(node);				\
 				break;					\
 			}						\
 	}							\
@@ -125,7 +124,7 @@ static uint32_t gpu_limit;
 		if (node) {					\
 			if (&node->member) \
 				list_del_init(&node->member);		\
-			kzfree(node);	\
+			kfree_sensitive(node);	\
 		}	\
 	}	\
 	spin_unlock_irqrestore(&__q->lock, flags);		\
@@ -229,8 +228,8 @@ static inline void msm_pm_qos_add_request(void)
 	pr_info("%s: add request", __func__);
 	if (atomic_cmpxchg(&qos_add_request_done, 0, 1))
 		return;
-	pm_qos_add_request(&msm_v4l2_pm_qos_request, PM_QOS_CPU_DMA_LATENCY,
-	PM_QOS_DEFAULT_VALUE);
+	cpu_latency_qos_add_request(&msm_v4l2_pm_qos_request,
+				    PM_QOS_DEFAULT_VALUE);
 }
 
 static void msm_pm_qos_remove_request(void)
@@ -238,14 +237,14 @@ static void msm_pm_qos_remove_request(void)
 	pr_info("%s: remove request", __func__);
 	if (!atomic_cmpxchg(&qos_add_request_done, 1, 0))
 		return;
-	pm_qos_remove_request(&msm_v4l2_pm_qos_request);
+	cpu_latency_qos_remove_request(&msm_v4l2_pm_qos_request);
 }
 
 void msm_pm_qos_update_request(int val)
 {
 	pr_info("%s: update request %d", __func__, val);
 	msm_pm_qos_add_request();
-	pm_qos_update_request(&msm_v4l2_pm_qos_request, val);
+	cpu_latency_qos_update_request(&msm_v4l2_pm_qos_request, val);
 }
 
 struct msm_session *msm_session_find(unsigned int session_id)
@@ -344,7 +343,7 @@ static void msm_sd_unregister_subdev(struct video_device *vdev)
 	struct v4l2_subdev *sd = video_get_drvdata(vdev);
 
 	sd->devnode = NULL;
-	kzfree(vdev);
+	kfree_sensitive(vdev);
 }
 
 static inline int __msm_sd_register_subdev(struct v4l2_subdev *sd)
@@ -382,7 +381,7 @@ static inline int __msm_sd_register_subdev(struct v4l2_subdev *sd)
 	rc = __video_register_device(vdev, VFL_TYPE_SUBDEV, -1, 1,
 		  sd->owner);
 	if (rc < 0) {
-		kzfree(vdev);
+		kfree_sensitive(vdev);
 		goto clean_up;
 	}
 
@@ -395,8 +394,7 @@ static inline int __msm_sd_register_subdev(struct v4l2_subdev *sd)
 	return 0;
 
 clean_up:
-	if (sd->devnode)
-		video_unregister_device(sd->devnode);
+	v4l2_device_unregister_subdev(sd);
 	return rc;
 }
 
@@ -419,18 +417,29 @@ static void msm_add_sd_in_position(struct msm_sd_subdev *msm_subdev,
 	list_add_tail(&msm_subdev->list, sd_list);
 }
 
+bool msm_sd_ready(void)
+{
+	return smp_load_acquire(&msm_v4l2_dev) != NULL;
+}
+
 int msm_sd_register(struct msm_sd_subdev *msm_subdev)
 {
+	int rc;
+
 	if (WARN_ON(!msm_subdev))
 		return -EINVAL;
 
-	if (WARN_ON(!msm_v4l2_dev) || WARN_ON(!msm_v4l2_dev->dev))
-		return -EIO;
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
+
+	rc = __msm_sd_register_subdev(&msm_subdev->sd);
+	if (rc)
+		return rc;
 
 	mutex_lock(&ordered_sd_mtx);
 	msm_add_sd_in_position(msm_subdev, &ordered_sd_list);
 	mutex_unlock(&ordered_sd_mtx);
-	return __msm_sd_register_subdev(&msm_subdev->sd);
+	return 0;
 }
 EXPORT_SYMBOL(msm_sd_register);
 
@@ -439,6 +448,12 @@ int msm_sd_unregister(struct msm_sd_subdev *msm_subdev)
 	if (WARN_ON(!msm_subdev))
 		return -EINVAL;
 
+	if (!msm_subdev->sd.v4l2_dev)
+		return 0;
+
+	mutex_lock(&ordered_sd_mtx);
+	list_del_init(&msm_subdev->list);
+	mutex_unlock(&ordered_sd_mtx);
 	v4l2_device_unregister_subdev(&msm_subdev->sd);
 	return 0;
 }
@@ -495,12 +510,6 @@ int msm_create_session(unsigned int session_id, struct video_device *vdev)
 	mutex_init(&session->close_lock);
 	rwlock_init(&session->stream_rwlock);
 
-	if (gpu_limit) {
-		session->sysfs_pwr_limit = kgsl_pwr_limits_add(KGSL_DEVICE_3D0);
-		if (session->sysfs_pwr_limit)
-			kgsl_pwr_limits_set_freq(session->sysfs_pwr_limit,
-				gpu_limit);
-	}
 
 	return 0;
 }
@@ -569,7 +578,7 @@ void msm_delete_command_ack_q(unsigned int session_id, unsigned int stream_id)
 
 	spin_lock_irqsave(&(session->command_ack_q.lock), flags);
 	list_del_init(&cmd_ack->list);
-	kzfree(cmd_ack);
+	kfree_sensitive(cmd_ack);
 	session->command_ack_q.len--;
 	spin_unlock_irqrestore(&(session->command_ack_q.lock), flags);
 	mutex_unlock(&session->lock);
@@ -667,10 +676,6 @@ int msm_destroy_session(unsigned int session_id)
 	if (!session)
 		return -EINVAL;
 
-	if (gpu_limit && session->sysfs_pwr_limit) {
-		kgsl_pwr_limits_set_default(session->sysfs_pwr_limit);
-		kgsl_pwr_limits_del(session->sysfs_pwr_limit);
-	}
 
 	msm_destroy_session_streams(session);
 	msm_remove_session_cmd_ack_q(session);
@@ -1027,7 +1032,7 @@ int msm_post_event(struct v4l2_event *event, int timeout)
 
 	*event = cmd->event;
 
-	kzfree(cmd);
+	kfree_sensitive(cmd);
 	mutex_unlock(&session->lock);
 	return rc;
 }
@@ -1089,6 +1094,9 @@ static int msm_open(struct file *filep)
 	int rc = -1;
 	unsigned long flags;
 	struct msm_video_device *pvdev = video_drvdata(filep);
+
+	if (!msm_sd_ready())
+		return -ENODEV;
 
 	if (WARN_ON(!pvdev))
 		return rc;
@@ -1329,69 +1337,83 @@ static const struct file_operations logsync_fops = {
 static int msm_probe(struct platform_device *pdev)
 {
 	struct msm_video_device *pvdev = NULL;
+	struct v4l2_device *v4l2_dev;
+	struct msm_queue_head *session_q;
 	static struct dentry *cam_debugfs_root;
 	int rc = 0;
 
-	msm_v4l2_dev = kzalloc(sizeof(*msm_v4l2_dev),
-		GFP_KERNEL);
-	if (WARN_ON(!msm_v4l2_dev)) {
-		rc = -ENOMEM;
-		goto probe_end;
-	}
+	v4l2_dev = devm_kzalloc(&pdev->dev, sizeof(*v4l2_dev), GFP_KERNEL);
+	if (!v4l2_dev)
+		return -ENOMEM;
 
-	pvdev = kzalloc(sizeof(struct msm_video_device),
-		GFP_KERNEL);
-	if (WARN_ON(!pvdev)) {
-		rc = -ENOMEM;
-		goto pvdev_fail;
-	}
+	pvdev = devm_kzalloc(&pdev->dev, sizeof(*pvdev), GFP_KERNEL);
+	if (!pvdev)
+		return -ENOMEM;
+
+	session_q = devm_kzalloc(&pdev->dev, sizeof(*session_q), GFP_KERNEL);
+	if (!session_q)
+		return -ENOMEM;
 
 	pvdev->vdev = video_device_alloc();
-	if (WARN_ON(!pvdev->vdev)) {
+	if (!pvdev->vdev)
+		return -ENOMEM;
+
+#if defined(CONFIG_MEDIA_CONTROLLER)
+	v4l2_dev->mdev = devm_kzalloc(&pdev->dev, sizeof(*v4l2_dev->mdev),
+		GFP_KERNEL);
+	if (!v4l2_dev->mdev) {
 		rc = -ENOMEM;
 		goto video_fail;
 	}
+	media_device_init(v4l2_dev->mdev);
+	strlcpy(v4l2_dev->mdev->model, MSM_CONFIGURATION_NAME,
+			sizeof(v4l2_dev->mdev->model));
+	v4l2_dev->mdev->dev = &pdev->dev;
 
-#if defined(CONFIG_MEDIA_CONTROLLER)
-	msm_v4l2_dev->mdev = kzalloc(sizeof(struct media_device),
-		GFP_KERNEL);
-	if (!msm_v4l2_dev->mdev) {
-		rc = -ENOMEM;
-		goto mdev_fail;
-	}
-	media_device_init(msm_v4l2_dev->mdev);
-	strlcpy(msm_v4l2_dev->mdev->model, MSM_CONFIGURATION_NAME,
-			sizeof(msm_v4l2_dev->mdev->model));
-	msm_v4l2_dev->mdev->dev = &(pdev->dev);
-
-	rc = media_device_register(msm_v4l2_dev->mdev);
-	if (WARN_ON(rc < 0))
+	rc = media_device_register(v4l2_dev->mdev);
+	if (rc)
 		goto media_fail;
 
-	if (WARN_ON((rc == media_entity_pads_init(&pvdev->vdev->entity,
-			0, NULL)) < 0))
+	rc = media_entity_pads_init(&pvdev->vdev->entity, 0, NULL);
+	if (rc)
 		goto entity_fail;
 
 	pvdev->vdev->entity.function = QCAMERA_VNODE_GROUP_ID;
 #endif
 
-	msm_v4l2_dev->notify = msm_sd_notify;
+	v4l2_dev->notify = msm_sd_notify;
 
-	pvdev->vdev->v4l2_dev = msm_v4l2_dev;
+	pvdev->vdev->v4l2_dev = v4l2_dev;
 
-	rc = v4l2_device_register(&(pdev->dev), pvdev->vdev->v4l2_dev);
-	if (WARN_ON(rc < 0))
+	rc = v4l2_device_register(&pdev->dev, v4l2_dev);
+	if (rc)
 		goto register_fail;
+
+	rc = cam_ahb_clk_init(pdev);
+	if (rc) {
+		dev_err_probe(&pdev->dev, rc, "failed to initialize camera AHB votes\n");
+		goto v4l2_fail;
+	}
+
+	msm_init_queue(session_q);
+	spin_lock_init(&msm_eventq_lock);
+	spin_lock_init(&msm_pid_lock);
+	mutex_init(&ordered_sd_mtx);
+	mutex_init(&v4l2_event_mtx);
+	INIT_LIST_HEAD(&ordered_sd_list);
 
 	strlcpy(pvdev->vdev->name, "msm-config", sizeof(pvdev->vdev->name));
 	pvdev->vdev->release  = video_device_release;
 	pvdev->vdev->fops     = &msm_fops;
 	pvdev->vdev->ioctl_ops = &g_msm_ioctl_ops;
 	pvdev->vdev->minor     = -1;
-	pvdev->vdev->vfl_type  = VFL_TYPE_GRABBER;
+	pvdev->vdev->vfl_type  = VFL_TYPE_VIDEO;
+	pvdev->vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE;
+	atomic_set(&pvdev->opened, 0);
+	video_set_drvdata(pvdev->vdev, pvdev);
 	rc = video_register_device(pvdev->vdev,
-		VFL_TYPE_GRABBER, -1);
-	if (WARN_ON(rc < 0))
+		VFL_TYPE_VIDEO, -1);
+	if (rc)
 		goto v4l2_fail;
 
 #if defined(CONFIG_MEDIA_CONTROLLER)
@@ -1399,19 +1421,16 @@ static int msm_probe(struct platform_device *pdev)
 	pvdev->vdev->entity.name = video_device_node_name(pvdev->vdev);
 #endif
 
-	atomic_set(&pvdev->opened, 0);
-	video_set_drvdata(pvdev->vdev, pvdev);
-
-	msm_session_q = kzalloc(sizeof(*msm_session_q), GFP_KERNEL);
-	if (WARN_ON(!msm_session_q))
-		goto v4l2_fail;
-
-	msm_init_queue(msm_session_q);
-	spin_lock_init(&msm_eventq_lock);
-	spin_lock_init(&msm_pid_lock);
-	mutex_init(&ordered_sd_mtx);
-	mutex_init(&v4l2_event_mtx);
-	INIT_LIST_HEAD(&ordered_sd_list);
+	msm_session_q = session_q;
+	smp_store_release(&msm_v4l2_dev, v4l2_dev);
+	rc = msm_buf_mngr_init();
+	if (rc)
+		dev_err(&pdev->dev, "failed to register buffer manager: %d\n", rc);
+	if (IS_ENABLED(CONFIG_MSM_CAMERA_SENSOR)) {
+		rc = msm_sensor_init_subdev();
+		if (rc)
+			dev_err(&pdev->dev, "failed to register sensor init: %d\n", rc);
+	}
 
 	cam_debugfs_root = debugfs_create_dir(MSM_CAM_LOGSYNC_FILE_BASEDIR,
 						NULL);
@@ -1426,34 +1445,20 @@ static int msm_probe(struct platform_device *pdev)
 			pr_warn("NON-FATAL: failed to create logsync debugfs file\n");
 	}
 
-	rc = cam_ahb_clk_init(pdev);
-	if (rc < 0) {
-		pr_err("%s: failed to register ahb clocks\n", __func__);
-		goto v4l2_fail;
-	}
-
-	of_property_read_u32(pdev->dev.of_node,
-		"qcom,gpu-limit", &gpu_limit);
-
-	goto probe_end;
+	return 0;
 
 v4l2_fail:
-	v4l2_device_unregister(pvdev->vdev->v4l2_dev);
+	v4l2_device_unregister(v4l2_dev);
 register_fail:
 #if defined(CONFIG_MEDIA_CONTROLLER)
 	media_entity_cleanup(&pvdev->vdev->entity);
 entity_fail:
-	media_device_unregister(msm_v4l2_dev->mdev);
+	media_device_unregister(v4l2_dev->mdev);
 media_fail:
-	kzfree(msm_v4l2_dev->mdev);
-mdev_fail:
+	media_device_cleanup(v4l2_dev->mdev);
+video_fail:
 #endif
 	video_device_release(pvdev->vdev);
-video_fail:
-	kfree(pvdev);
-pvdev_fail:
-	kzfree(msm_v4l2_dev);
-probe_end:
 	return rc;
 }
 
@@ -1469,6 +1474,7 @@ static struct platform_driver msm_driver = {
 		.name = "msm",
 		.owner = THIS_MODULE,
 		.of_match_table = msm_dt_match,
+		.suppress_bind_attrs = true,
 	},
 };
 

@@ -15,7 +15,6 @@
 #include <linux/dma-direction.h>
 #include <linux/module.h>
 #include <linux/dma-buf.h>
-#include <asm/dma-iommu.h>
 #include <linux/dma-direction.h>
 #include <linux/of_platform.h>
 #include <linux/iommu.h>
@@ -74,7 +73,6 @@ int cam_smmu_get_handle(char *identifier, int *handle_ptr);
  * @data             : Value of attribute
  * @return Status of operation. Negative in case of error. Zero otherwise.
  */
-int cam_smmu_set_attr(int handle, uint32_t flags, int32_t *data);
 
 
 /**

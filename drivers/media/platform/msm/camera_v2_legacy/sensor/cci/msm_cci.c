@@ -2112,6 +2112,9 @@ static int msm_cci_probe(struct platform_device *pdev)
 	struct cci_device *new_cci_dev;
 	int rc = 0, i = 0;
 
+	if (!msm_sd_ready())
+		return -EPROBE_DEFER;
+
 	CDBG("%s: pdev %pK device id = %d\n", __func__, pdev, pdev->id);
 	new_cci_dev = kzalloc(sizeof(struct cci_device), GFP_KERNEL);
 	if (!new_cci_dev) {
@@ -2176,7 +2179,6 @@ static int msm_cci_probe(struct platform_device *pdev)
 	new_cci_dev->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_CCI;
 	new_cci_dev->msm_sd.sd.entity.name = new_cci_dev->msm_sd.sd.name;
 	new_cci_dev->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x6;
-	msm_sd_register(&new_cci_dev->msm_sd);
 	new_cci_dev->pdev = pdev;
 	msm_cci_init_cci_params(new_cci_dev);
 	msm_cci_init_clk_params(new_cci_dev);
@@ -2187,7 +2189,7 @@ static int msm_cci_probe(struct platform_device *pdev)
 	if (rc < 0) {
 		pr_err("%s: msm_camera_get_dt_vreg_data fail\n", __func__);
 		rc = -EFAULT;
-		goto cci_release_mem;
+		goto cci_release_irq;
 	}
 
 	if ((new_cci_dev->regulator_count < 0) ||
@@ -2198,23 +2200,29 @@ static int msm_cci_probe(struct platform_device *pdev)
 		goto cci_invalid_vreg_data;
 	}
 
-	rc = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
+	rc = msm_sd_register(&new_cci_dev->msm_sd);
 	if (rc)
-		pr_err("%s: failed to add child nodes, rc=%d\n", __func__, rc);
+		goto cci_invalid_vreg_data;
+
 	new_cci_dev->cci_state = CCI_STATE_DISABLED;
-	g_cci_subdev = &new_cci_dev->msm_sd.sd;
 	for (i = 0; i < MASTER_MAX; i++) {
 		new_cci_dev->write_wq[i] = create_singlethread_workqueue(
 								"msm_cci_wq");
 		if (!new_cci_dev->write_wq[i])
 			pr_err("Failed to create write wq\n");
 	}
+	g_cci_subdev = &new_cci_dev->msm_sd.sd;
+	rc = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
+	if (rc)
+		pr_err("%s: failed to add child nodes, rc=%d\n", __func__, rc);
 	CDBG("%s cci subdev %pK\n", __func__, &new_cci_dev->msm_sd.sd);
 	CDBG("%s line %d\n", __func__, __LINE__);
 	return 0;
 
 cci_invalid_vreg_data:
 	kfree(new_cci_dev->cci_vreg);
+cci_release_irq:
+	msm_camera_unregister_irq(pdev, new_cci_dev->irq, new_cci_dev);
 cci_release_mem:
 	msm_camera_put_reg_base(pdev, new_cci_dev->base, "cci", true);
 cci_no_resource:

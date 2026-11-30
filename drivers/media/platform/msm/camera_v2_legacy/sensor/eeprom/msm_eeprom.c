@@ -1758,6 +1758,9 @@ static int msm_eeprom_platform_probe(struct platform_device *pdev)
 	struct device_node *of_node = pdev->dev.of_node;
 	struct msm_camera_power_ctrl_t *power_info = NULL;
 
+	if (!msm_sd_ready() || !msm_cci_get_subdev())
+		return -EPROBE_DEFER;
+
 	CDBG("%s E\n", __func__);
 
 	e_ctrl = kzalloc(sizeof(*e_ctrl), GFP_KERNEL);
@@ -1931,7 +1934,11 @@ static int msm_eeprom_platform_probe(struct platform_device *pdev)
 		ARRAY_SIZE(e_ctrl->msm_sd.sd.name), "msm_eeprom");
 	media_entity_pads_init(&e_ctrl->msm_sd.sd.entity, 0, NULL);
 	e_ctrl->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_EEPROM;
-	msm_sd_register(&e_ctrl->msm_sd);
+	rc = msm_sd_register(&e_ctrl->msm_sd);
+	if (rc) {
+		media_entity_cleanup(&e_ctrl->msm_sd.sd.entity);
+		goto memdata_free;
+	}
 
 #ifdef CONFIG_COMPAT
 	msm_cam_copy_v4l2_subdev_fops(&msm_eeprom_v4l2_subdev_fops);

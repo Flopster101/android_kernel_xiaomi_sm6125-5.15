@@ -882,10 +882,8 @@ static int msm_jpegdma_hw_set_speed(struct msm_jpegdma_device *dma,
 	}
 	dma->active_clock_rate = speed->core_clock;
 
-	dma->bus_vectors.ab = new_sp.bus_ab;
-	dma->bus_vectors.ib = new_sp.bus_ib;
-
-	ret = msm_bus_scale_client_update_request(dma->bus_client, 0);
+	ret = msm_camera_update_bus_bw(dma->bus_client,
+				       new_sp.bus_ab, new_sp.bus_ib);
 	if (ret < 0) {
 		dev_err(dma->dev, "Fail bus scale update %d\n", ret);
 		return -EINVAL;

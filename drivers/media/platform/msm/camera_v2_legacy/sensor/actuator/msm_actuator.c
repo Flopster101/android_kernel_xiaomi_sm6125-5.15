@@ -1956,6 +1956,9 @@ static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 	struct msm_actuator_ctrl_t *msm_actuator_t = NULL;
 	struct msm_actuator_vreg *vreg_cfg;
 
+	if (!msm_sd_ready() || !msm_cci_get_subdev())
+		return -EPROBE_DEFER;
+
 	CDBG("Enter\n");
 
 	if (!pdev->dev.of_node) {
@@ -2043,7 +2046,15 @@ static int32_t msm_actuator_platform_probe(struct platform_device *pdev)
 	media_entity_pads_init(&msm_actuator_t->msm_sd.sd.entity, 0, NULL);
 	msm_actuator_t->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_ACTUATOR;
 	msm_actuator_t->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x2;
-	msm_sd_register(&msm_actuator_t->msm_sd);
+	rc = msm_sd_register(&msm_actuator_t->msm_sd);
+	if (rc) {
+		media_entity_cleanup(&msm_actuator_t->msm_sd.sd.entity);
+		kfree(cci_client);
+		kfree(msm_actuator_t->vreg_cfg.cam_vreg);
+		kfree(msm_actuator_t->gconf);
+		kfree(msm_actuator_t);
+		return rc;
+	}
 	msm_actuator_t->actuator_state = ACT_DISABLE_STATE;
 	msm_cam_copy_v4l2_subdev_fops(&msm_actuator_v4l2_subdev_fops);
 #ifdef CONFIG_COMPAT

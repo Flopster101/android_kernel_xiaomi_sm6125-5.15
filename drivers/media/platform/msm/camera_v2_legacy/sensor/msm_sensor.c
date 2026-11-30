@@ -12,6 +12,7 @@
 #include "msm_sensor.h"
 #ifdef CONFIG_MACH_XIAOMI_C3J
 #include <linux/gpio.h>
+#include <linux/init.h>
 #endif
 #include "msm_sd.h"
 #include "camera.h"
@@ -25,8 +26,17 @@
 #define CDBG(fmt, args...) pr_debug(fmt, ##args)
 
 #ifdef CONFIG_MACH_XIAOMI_C3J
-extern int lct_hardwareid;
+static bool c3j_hwversion_2;
+
+static int __init c3j_camera_hwversion(char *version)
+{
+	c3j_hwversion_2 = version[0] == '2' &&
+			  (!version[1] || version[1] == '.');
+	return 1;
+}
+__setup("androidboot.hwversion=", c3j_camera_hwversion);
 #endif
+
 static struct msm_camera_i2c_fn_t msm_sensor_cci_func_tbl;
 static struct msm_camera_i2c_fn_t msm_sensor_secure_func_tbl;
 
@@ -56,32 +66,34 @@ static void msm_sensor_misc_regulator(
 	int32_t rc = 0;
 
 	if (enable) {
-		sctrl->misc_regulator = (void *)rpm_regulator_get(
-			&sctrl->pdev->dev, sctrl->sensordata->misc_regulator);
-		if (sctrl->misc_regulator) {
-			rc = rpm_regulator_set_mode(sctrl->misc_regulator,
-				RPM_REGULATOR_MODE_HPM);
+		sctrl->misc_regulator = regulator_get(&sctrl->pdev->dev,
+						sctrl->sensordata->misc_regulator);
+		if (!IS_ERR(sctrl->misc_regulator)) {
+			rc = regulator_set_mode(sctrl->misc_regulator,
+						REGULATOR_MODE_NORMAL);
 			if (rc < 0) {
 				pr_err("%s: Failed to set for rpm regulator on %s: %d\n",
 					__func__,
 					sctrl->sensordata->misc_regulator, rc);
-				rpm_regulator_put(sctrl->misc_regulator);
+				regulator_put(sctrl->misc_regulator);
+				sctrl->misc_regulator = NULL;
 			}
 		} else {
 			pr_err("%s: Failed to vote for rpm regulator on %s: %d\n",
 				__func__,
 				sctrl->sensordata->misc_regulator, rc);
+			sctrl->misc_regulator = NULL;
 		}
 	} else {
 		if (sctrl->misc_regulator) {
-			rc = rpm_regulator_set_mode(
-				(struct rpm_regulator *)sctrl->misc_regulator,
-				RPM_REGULATOR_MODE_AUTO);
+			rc = regulator_set_mode(sctrl->misc_regulator,
+						REGULATOR_MODE_IDLE);
 			if (rc < 0)
 				pr_err("%s: Failed to set for rpm regulator on %s: %d\n",
 					__func__,
 					sctrl->sensordata->misc_regulator, rc);
-			rpm_regulator_put(sctrl->misc_regulator);
+			regulator_put(sctrl->misc_regulator);
+			sctrl->misc_regulator = NULL;
 		}
 	}
 }
@@ -335,7 +347,7 @@ static int msm_sensor_get_sensor_id_gc02m1(struct msm_sensor_ctrl_t *s_ctrl)
 		sensor_i2c_client,0x19,
 		&vendorid, MSM_CAMERA_I2C_BYTE_DATA);
 
-	if (2 == lct_hardwareid)
+	if (c3j_hwversion_2)
 		vendorid = 0x27;
 
 	CDBG("%s:litao read from 0x19 vendorid %d\n", __func__,vendorid);

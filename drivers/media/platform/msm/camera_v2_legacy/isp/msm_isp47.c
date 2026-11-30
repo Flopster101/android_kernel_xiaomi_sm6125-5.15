@@ -97,59 +97,6 @@ static uint8_t stats_irq_map_comp_mask[] = {
 
 #define VFE47_SRC_CLK_DTSI_IDX 5
 
-static struct msm_bus_vectors msm_isp_init_vectors[] = {
-	{
-		.src = MSM_BUS_MASTER_VFE,
-		.dst = MSM_BUS_SLAVE_EBI_CH0,
-		.ab  = 0,
-		.ib  = 0,
-	},
-};
-
-/* During open node request min ab/ib bus bandwidth which
- * is needed to successfully enable bus clocks
- */
-static struct msm_bus_vectors msm_isp_ping_vectors[] = {
-	{
-		.src = MSM_BUS_MASTER_VFE,
-		.dst = MSM_BUS_SLAVE_EBI_CH0,
-		.ab  = MSM_ISP_MIN_AB,
-		.ib  = MSM_ISP_MIN_IB,
-	},
-};
-
-static struct msm_bus_vectors msm_isp_pong_vectors[] = {
-	{
-		.src = MSM_BUS_MASTER_VFE,
-		.dst = MSM_BUS_SLAVE_EBI_CH0,
-		.ab  = 0,
-		.ib  = 0,
-	},
-};
-
-static struct msm_bus_paths msm_isp_bus_client_config[] = {
-	{
-		ARRAY_SIZE(msm_isp_init_vectors),
-		msm_isp_init_vectors,
-	},
-	{
-		ARRAY_SIZE(msm_isp_ping_vectors),
-		msm_isp_ping_vectors,
-	},
-	{
-		ARRAY_SIZE(msm_isp_pong_vectors),
-		msm_isp_pong_vectors,
-	},
-};
-
-static struct msm_bus_scale_pdata msm_isp_bus_client_pdata = {
-	msm_isp_bus_client_config,
-	NULL,
-	ARRAY_SIZE(msm_isp_bus_client_config),
-	.name = "msm_camera_isp",
-	0
-};
-
 uint32_t msm_vfe47_ub_reg_offset(struct vfe_device *vfe_dev, int wm_idx)
 {
 	return (VFE47_WM_BASE(wm_idx) + 0x18);
@@ -2572,27 +2519,21 @@ uint32_t msm_vfe47_stats_get_frame_id(
 void msm_vfe47_deinit_bandwidth_mgr(
 		struct msm_isp_bandwidth_mgr *isp_bandwidth_mgr)
 {
-	msm_bus_scale_client_update_request(
-	   isp_bandwidth_mgr->bus_client, 0);
-	msm_bus_scale_unregister_client(isp_bandwidth_mgr->bus_client);
+	msm_camera_unregister_bus_client(CAM_BUS_CLIENT_VFE);
 	isp_bandwidth_mgr->bus_client = 0;
 }
 
 int msm_vfe47_init_bandwidth_mgr(struct vfe_device *vfe_dev,
 	struct msm_isp_bandwidth_mgr *isp_bandwidth_mgr)
 {
-	int rc = 0;
+	int rc;
 
-	isp_bandwidth_mgr->bus_client =
-		msm_bus_scale_register_client(&msm_isp_bus_client_pdata);
-	if (!isp_bandwidth_mgr->bus_client) {
-		pr_err("%s: client register failed\n", __func__);
-		return -EINVAL;
-	}
-	isp_bandwidth_mgr->bus_vector_active_idx = 1;
-	rc = msm_bus_scale_client_update_request(
-		isp_bandwidth_mgr->bus_client,
-		isp_bandwidth_mgr->bus_vector_active_idx);
+	rc = msm_camera_register_bus_client(vfe_dev->pdev, CAM_BUS_CLIENT_VFE);
+	if (rc)
+		return rc;
+	isp_bandwidth_mgr->bus_client = 1;
+	rc = msm_camera_update_bus_bw(CAM_BUS_CLIENT_VFE, MSM_ISP_MIN_AB,
+				      MSM_ISP_MIN_IB);
 	if (rc)
 		msm_vfe47_deinit_bandwidth_mgr(isp_bandwidth_mgr);
 	return rc;
@@ -2601,34 +2542,20 @@ int msm_vfe47_init_bandwidth_mgr(struct vfe_device *vfe_dev,
 int msm_vfe47_update_bandwidth(
 		struct msm_isp_bandwidth_mgr *isp_bandwidth_mgr)
 {
-	int i;
-	uint64_t ab = 0;
-	uint64_t ib = 0;
-	struct msm_bus_paths *path = NULL;
+	u64 ab = 0, ib = 0;
+	int i, rc;
 
-	ALT_VECTOR_IDX(isp_bandwidth_mgr->bus_vector_active_idx);
-	path = &(msm_isp_bus_client_pdata.usecase[
-			isp_bandwidth_mgr->bus_vector_active_idx]);
-	path->vectors[0].ab = 0;
-	path->vectors[0].ib = 0;
 	for (i = 0; i < MAX_ISP_CLIENT; i++) {
 		if (isp_bandwidth_mgr->client_info[i].active) {
-			path->vectors[0].ab +=
-				isp_bandwidth_mgr->client_info[i].ab;
-			path->vectors[0].ib +=
-				isp_bandwidth_mgr->client_info[i].ib;
 			ab += isp_bandwidth_mgr->client_info[i].ab;
 			ib += isp_bandwidth_mgr->client_info[i].ib;
 		}
 	}
-	msm_bus_scale_client_update_request(isp_bandwidth_mgr->bus_client,
-		isp_bandwidth_mgr->bus_vector_active_idx);
-	/* Insert into circular buffer */
-	msm_isp_update_req_history(isp_bandwidth_mgr->bus_client,
-		ab, ib,
-		isp_bandwidth_mgr->client_info,
-		sched_clock());
-	return 0;
+	rc = msm_camera_update_bus_bw(CAM_BUS_CLIENT_VFE, ab, ib);
+	if (!rc)
+		msm_isp_update_req_history(isp_bandwidth_mgr->bus_client, ab, ib,
+					   isp_bandwidth_mgr->client_info, sched_clock());
+	return rc;
 }
 
 int msm_vfe47_get_clks(struct vfe_device *vfe_dev)

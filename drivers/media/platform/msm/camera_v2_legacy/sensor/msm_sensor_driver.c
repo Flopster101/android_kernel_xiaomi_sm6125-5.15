@@ -18,10 +18,11 @@
 #include "camera.h"
 #include "msm_cci.h"
 #include "msm_camera_dt_util.h"
-#include <linux/hardware_info.h>
 #include "msm_sensor_driver.h"
 
 #ifdef CONFIG_MACH_XIAOMI_F9S
+#include <linux/hardware_info.h>
+
 extern int main_module_id;
 extern int sub_module_id;
 extern int aux_8m_module_id;

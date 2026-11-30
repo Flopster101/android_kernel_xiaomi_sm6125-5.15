@@ -20,6 +20,7 @@
 #include "msm_isp_stats_util_32.h"
 #include "msm_camera_io_util.h"
 #include "cam_smmu_api.h"
+#include "cam_time.h"
 
 #ifndef UINT16_MAX
 #define UINT16_MAX             (65535U)
@@ -344,15 +345,15 @@ int msm_isp_get_clk_info(struct vfe_device *vfe_dev,
 void msm_isp_get_timestamp(struct msm_isp_timestamp *time_stamp,
 	struct vfe_device *vfe_dev)
 {
-	struct timespec ts;
+	struct timespec64 ts;
 
-	do_gettimeofday(&(time_stamp->event_time));
+	cam_get_realtime(&time_stamp->event_time);
 	if (vfe_dev->vt_enable) {
 		msm_isp_get_avtimer_ts(time_stamp);
 		time_stamp->buf_time.tv_sec    = time_stamp->vt_time.tv_sec;
 		time_stamp->buf_time.tv_usec   = time_stamp->vt_time.tv_usec;
 	} else {
-		get_monotonic_boottime(&ts);
+		ktime_get_boottime_ts64(&ts);
 		time_stamp->buf_time.tv_sec    = ts.tv_sec;
 		time_stamp->buf_time.tv_usec   = ts.tv_nsec/1000;
 	}

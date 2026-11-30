@@ -78,11 +78,11 @@ struct msm_sd_req_vb2_q {
 	int (*put_buf)(struct vb2_v4l2_buffer *vb2_buf, int session_id,
 		unsigned int stream_id);
 	int (*buf_done)(struct vb2_v4l2_buffer *vb2_v4l2_buf, int session_id,
-		unsigned int stream_id, uint32_t sequence, struct timeval *ts,
+		unsigned int stream_id, uint32_t sequence, struct __kernel_old_timeval *ts,
 		uint32_t reserved);
 	int (*flush_buf)(int session_id, unsigned int stream_id);
 	int (*buf_error)(struct vb2_v4l2_buffer *vb2_v4l2_buf, int session_id,
-		unsigned int stream_id, uint32_t sequence, struct timeval *ts,
+		unsigned int stream_id, uint32_t sequence, struct __kernel_old_timeval *ts,
 		uint32_t reserved);
 };
 
@@ -95,6 +95,9 @@ struct msm_sd_req_vb2_q {
 
 int msm_sd_register(struct msm_sd_subdev *msm_subdev);
 int msm_sd_unregister(struct msm_sd_subdev *sd);
+bool msm_sd_ready(void);
+int msm_buf_mngr_init(void);
+int msm_sensor_init_subdev(void);
 struct v4l2_subdev *msm_sd_get_subdev(struct v4l2_subdev *sd,
 	const char *get_name);
 void msm_sd_put_subdev(struct v4l2_subdev *sd, struct v4l2_subdev *put);

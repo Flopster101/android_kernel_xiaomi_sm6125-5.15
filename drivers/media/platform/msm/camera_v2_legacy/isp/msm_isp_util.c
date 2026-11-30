@@ -20,6 +20,7 @@
 #include "msm_isp_stats_util.h"
 #include "msm_camera_io_util.h"
 #include "cam_smmu_api.h"
+#include "cam_time.h"
 #include "msm_isp48.h"
 #define CREATE_TRACE_POINTS
 #include "trace/events/msm_cam.h"
@@ -207,15 +208,15 @@ uint32_t msm_isp_get_framedrop_period(
 void msm_isp_get_timestamp(struct msm_isp_timestamp *time_stamp,
 	struct vfe_device *vfe_dev)
 {
-	struct timespec ts;
+	struct timespec64 ts;
 
-	do_gettimeofday(&(time_stamp->event_time));
+	cam_get_realtime(&time_stamp->event_time);
 	if (vfe_dev->vt_enable) {
 		msm_isp_get_avtimer_ts(time_stamp);
 		time_stamp->buf_time.tv_sec    = time_stamp->vt_time.tv_sec;
 		time_stamp->buf_time.tv_usec   = time_stamp->vt_time.tv_usec;
 	} else {
-		get_monotonic_boottime(&ts);
+		ktime_get_boottime_ts64(&ts);
 		time_stamp->buf_time.tv_sec    = ts.tv_sec;
 		time_stamp->buf_time.tv_usec   = ts.tv_nsec/1000;
 		time_stamp->buf_time_ns        =

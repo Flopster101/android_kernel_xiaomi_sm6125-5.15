@@ -16,7 +16,7 @@
 #include <linux/mutex.h>
 #include <soc/qcom/camera2.h>
 #include <soc/qcom/scm.h>
-#include "qseecom_kernel.h"
+#include <linux/qseecom_kernel.h>
 #include "msm_camera_io_util.h"
 #include "msm_camera_tz_util.h"
 
@@ -570,10 +570,10 @@ static int32_t msm_camera_tz_tzbsp_reg_write_bulk(
 	desc.args[4] = SCM_BUFFER_PHYS(data);
 	desc.args[5] = buffer_size;
 
-	dmac_flush_range(offsets, offsets +
-		msm_camera_tz_reg_ctrl.num_of_deffered_registers);
-	dmac_flush_range(data, data +
-		msm_camera_tz_reg_ctrl.num_of_deffered_registers);
+	dcache_clean_inval_poc((unsigned long)offsets,
+			      (unsigned long)offsets + buffer_size);
+	dcache_clean_inval_poc((unsigned long)data,
+			      (unsigned long)data + buffer_size);
 	rc = scm_call2(
 		SCM_SIP_FNID(
 			MSM_CAMERA_TZ_SVC_CAMERASS_CALL_ID,
