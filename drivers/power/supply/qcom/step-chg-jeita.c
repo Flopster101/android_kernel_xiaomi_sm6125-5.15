@@ -16,6 +16,9 @@
 #include <dt-bindings/iio/qti_power_supply_iio.h>
 #include "step-chg-jeita.h"
 #include "battery-profile-loader.h"
+#if IS_ENABLED(CONFIG_QPNP_SMB5)
+#include "smb5-legacy-psy.h"
+#endif
 
 #ifdef CONFIG_QPNP_SMBLITE
 #include "smblite-remote-bms.h"
@@ -314,8 +317,13 @@ static int step_chg_read_iio_prop(struct step_chg_info *chip,
 		if (chip->fg_remote)
 			return step_chg_read_remote_fg_prop(chip, iio_chan, val);
 
-		if (IS_ERR_OR_NULL(chip->iio_chan_list_qg))
+		if (IS_ERR_OR_NULL(chip->iio_chan_list_qg)) {
+#if IS_ENABLED(CONFIG_QPNP_SMB5)
+			return smb5_legacy_step_chg_get_qg_prop(iio_chan, val);
+#else
 			return -ENODEV;
+#endif
+		}
 		iio_chan_list = chip->iio_chan_list_qg[iio_chan];
 		break;
 	default:

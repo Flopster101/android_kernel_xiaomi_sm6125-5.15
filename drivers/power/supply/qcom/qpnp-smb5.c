@@ -24,6 +24,7 @@
 #include "smb5-reg.h"
 #include "smb5-lib.h"
 #include "smb5-iio.h"
+#include "smb5-legacy-psy.h"
 #include "schgm-flash.h"
 
 static struct smb_params smb5_pmi632_params = {
@@ -963,7 +964,7 @@ static int smb5_init_usb_psy(struct smb5 *chip)
 	usb_cfg.drv_data = chip;
 	usb_cfg.of_node = chg->dev->of_node;
 	chg->usb_psy = devm_power_supply_register(chg->dev,
-						  &usb_psy_desc,
+						  smb5_legacy_get_usb_psy_desc(&usb_psy_desc),
 						  &usb_cfg);
 	if (IS_ERR(chg->usb_psy)) {
 		pr_err("Couldn't register USB power supply\n");
@@ -1385,7 +1386,7 @@ static int smb5_init_batt_psy(struct smb5 *chip)
 	batt_cfg.drv_data = chg;
 	batt_cfg.of_node = chg->dev->of_node;
 	chg->batt_psy = devm_power_supply_register(chg->dev,
-					   &batt_psy_desc,
+					   smb5_legacy_get_batt_psy_desc(&batt_psy_desc),
 					   &batt_cfg);
 	if (IS_ERR(chg->batt_psy)) {
 		pr_err("Couldn't register battery power supply\n");
@@ -3157,6 +3158,12 @@ static int smb5_probe(struct platform_device *pdev)
 	rc = smb5_init_batt_psy(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize batt psy rc=%d\n", rc);
+		goto cleanup;
+	}
+
+	rc = smb5_legacy_init_main_psy(chg);
+	if (rc < 0) {
+		pr_err("Couldn't initialize main psy rc=%d\n", rc);
 		goto cleanup;
 	}
 

@@ -22,6 +22,7 @@
 #include "step-chg-jeita.h"
 #include "storm-watch.h"
 #include "smb5-iio.h"
+#include "smb5-legacy-psy.h"
 #include "battery-profile-loader.h"
 
 #define smblib_err(chg, fmt, ...)		\
@@ -1053,7 +1054,7 @@ int smblib_get_prop_from_bms(struct smb_charger *chg,
 	int rc;
 
 	if (IS_ERR_OR_NULL(chg->iio_chan_list_qg))
-		return -ENODEV;
+		return smb5_legacy_get_prop_from_bms(chg, channel, val);
 
 	rc = iio_read_channel_processed(chg->iio_chan_list_qg[channel],
 		val);
