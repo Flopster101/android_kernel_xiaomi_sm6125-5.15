@@ -19,6 +19,7 @@
 #include "qg-defs.h"
 #include "qg-iio.h"
 #include "qg-util.h"
+#include "qg-legacy-psy.h"
 
 static inline bool is_sticky_register(u32 addr)
 {
@@ -517,7 +518,7 @@ int qg_read_iio_chan(struct qpnp_qg *chip,
 		return (rc < 0) ? rc : 0;
 	}
 
-	return -EINVAL;
+	return qg_legacy_read_batt_iio_chan(chip, chan, val);
 }
 
 int qg_write_iio_chan(struct qpnp_qg *chip,
@@ -527,7 +528,7 @@ int qg_write_iio_chan(struct qpnp_qg *chip,
 		return iio_write_channel_raw(chip->ext_iio_chans[chan],
 						val);
 
-	return -EINVAL;
+	return qg_legacy_write_batt_iio_chan(chip, chan, val);
 }
 
 int qg_read_int_iio_chan(struct iio_channel *iio_chan_list, int chan_id,

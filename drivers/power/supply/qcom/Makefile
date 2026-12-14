@@ -12,6 +12,7 @@ obj-$(CONFIG_QPNP_FG_GEN4)	+= qpnp-fg-gen4-main.o
 qpnp-fg-gen4-main-y	+= qpnp-fg-gen4.o fg-alg.o fg-memif.o fg-util.o battery-profile-loader.o
 obj-$(CONFIG_QPNP_QG)	+= qcom-qpnp-qg.o
 qcom-qpnp-qg-y	+= qpnp-qg.o battery-profile-loader.o qg-util.o qg-soc.o qg-sdam.o qg-battery-profile.o qg-profile-lib.o fg-alg.o
+qcom-qpnp-qg-$(CONFIG_QCOM_PSY_LEGACY_ABI) += qg-legacy-psy.o
 obj-$(CONFIG_QPNP_SMBLITE) += qpnp-smblite-main.o
 ifdef CONFIG_QPNP_SMB5
 qpnp-smblite-main-y += step-chg-jeita.o battery.o qpnp-smblite.o smblite-lib.o storm-watch.o battery-profile-loader.o schgm-flashlite.o smblite-iio.o smbx-get-chan.o smblite-remote-bms.o

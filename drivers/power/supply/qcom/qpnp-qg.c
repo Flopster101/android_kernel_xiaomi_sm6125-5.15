@@ -37,6 +37,7 @@
 #include "qg-reg.h"
 #include "qg-util.h"
 #include "qg-soc.h"
+#include "qg-legacy-psy.h"
 #include "qg-battery-profile.h"
 #include "qg-defs.h"
 #include "battery-profile-loader.h"
@@ -48,7 +49,7 @@ static const struct qg_config config[] = {
 	[PM7250B]	= {QG_PMIC5, PM7250B},
 };
 
-static const char *qg_get_battery_type(struct qpnp_qg *chip);
+const char *qg_get_battery_type(struct qpnp_qg *chip);
 static int qg_process_rt_fifo(struct qpnp_qg *chip);
 static int qg_load_battery_profile(struct qpnp_qg *chip);
 
@@ -1752,7 +1753,7 @@ static int qg_store_cycle_count(void *data, u16 *buf, int id, int length)
 #define DEFAULT_BATT_TYPE	"Unknown Battery"
 #define MISSING_BATT_TYPE	"Missing Battery"
 #define DEBUG_BATT_TYPE		"Debug Board"
-static const char *qg_get_battery_type(struct qpnp_qg *chip)
+const char *qg_get_battery_type(struct qpnp_qg *chip)
 {
 	if (chip->battery_missing)
 		return MISSING_BATT_TYPE;
@@ -2309,6 +2310,24 @@ static int qg_iio_read_raw(struct iio_dev *indio_dev,
 	return IIO_VAL_INT;
 }
 
+int qg_iio_read_prop(struct qpnp_qg *chip, int channel, int *val)
+{
+	struct iio_chan_spec chan = { .channel = channel };
+	int rc;
+
+	rc = qg_iio_read_raw(chip->indio_dev, &chan, val, NULL,
+			     IIO_CHAN_INFO_PROCESSED);
+	return rc < 0 ? rc : 0;
+}
+
+int qg_iio_write_prop(struct qpnp_qg *chip, int channel, int val)
+{
+	struct iio_chan_spec chan = { .channel = channel };
+
+	return qg_iio_write_raw(chip->indio_dev, &chan, val, 0,
+				IIO_CHAN_INFO_PROCESSED);
+}
+
 static int qg_iio_of_xlate(struct iio_dev *indio_dev,
 				const struct of_phandle_args *iiospec)
 {
@@ -2720,6 +2739,8 @@ static int qg_psy_get_property(struct power_supply *psy,
 {
 	if (psp == POWER_SUPPLY_PROP_TYPE)
 		pval->intval = POWER_SUPPLY_TYPE_MAINS;
+	else
+		return -EINVAL;
 
 	return 0;
 }
@@ -2739,11 +2760,13 @@ static const struct power_supply_desc qg_psy_desc = {
 static int qg_init_psy(struct qpnp_qg *chip)
 {
 	struct power_supply_config qg_psy_cfg = {};
+	const struct power_supply_desc *desc = qg_legacy_get_psy_desc();
 	int rc;
 
 	qg_psy_cfg.drv_data = chip;
+	qg_psy_cfg.of_node = chip->dev->of_node;
 	chip->qg_psy = devm_power_supply_register(chip->dev,
-				&qg_psy_desc, &qg_psy_cfg);
+				desc ? desc : &qg_psy_desc, &qg_psy_cfg);
 	if (IS_ERR_OR_NULL(chip->qg_psy)) {
 		pr_err("Failed to register qg_psy, rc = %d\n",
 				PTR_ERR(chip->qg_psy));
@@ -4693,6 +4716,12 @@ static int qpnp_qg_probe(struct platform_device *pdev)
 	struct qpnp_qg *chip;
 	struct iio_dev *indio_dev;
 	struct qg_config *config;
+
+	/* Defer before allocating global resources so re-probe does not fail. */
+	if (!alarmtimer_get_rtcdev()) {
+		pr_err("RTC not registered yet, deferring probe\n");
+		return -EPROBE_DEFER;
+	}
 
 	indio_dev = devm_iio_device_alloc(&pdev->dev, sizeof(*chip));
 	if (!indio_dev)
