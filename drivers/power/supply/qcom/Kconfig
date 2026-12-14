@@ -10,6 +10,15 @@ menuconfig QCOM_POWER_SUPPLY
 
 if QCOM_POWER_SUPPLY
 
+config QCOM_PSY_LEGACY_ABI
+	bool "Qualcomm legacy power_supply sysfs ABI shim (msm-4.14 userspace)"
+	help
+	  Expose legacy msm-4.14 Qualcomm power_supply properties on bms,
+	  battery, usb, and main power supplies (translated from 5.15 IIO
+	  channels) for older userspace daemons such as hvdcp_opti.
+
+	  Disable this when using a native 5.15+ userspace.
+
 config QPNP_QNOVO5
 	tristate "QPNP QNOVO5 driver"
 	depends on MFD_SPMI_PMIC
