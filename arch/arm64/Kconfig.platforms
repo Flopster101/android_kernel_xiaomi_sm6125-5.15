@@ -514,4 +514,25 @@ config ARCH_ZYNQMP
 	help
 	  This enables support for Xilinx ZynqMP Family
 
+config MACH_XIAOMI
+	bool "Xiaomi devices"
+	depends on ARCH_QCOM
+
+config MACH_XIAOMI_TRINKET
+	bool "Xiaomi TRINKET"
+	depends on ARCH_TRINKET
+	select MACH_XIAOMI
+	help
+	  Support for Trinket-based Xiaomi variants
+
+menu "Xiaomi board selection"
+
+config MACH_XIAOMI_C3J
+	bool "ginkgo board"
+	select MACH_XIAOMI_TRINKET
+	help
+	  Support for Xiaomi Redmi Note 8 and 8T
+
+endmenu
+
 endmenu
