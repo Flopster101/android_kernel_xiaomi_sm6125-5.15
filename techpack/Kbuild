@@ -1,0 +1,3 @@
+obj-$(if $(wildcard $(srctree)/techpack/audio/Makefile),$(CONFIG_ARCH_TRINKET)) += audio/
+obj-$(if $(wildcard $(srctree)/techpack/dataipa/Makefile),$(CONFIG_IPA3)) += dataipa/
+obj-$(if $(wildcard $(srctree)/techpack/wlan/Kbuild),$(CONFIG_QCA_CLD_WLAN)) += wlan/
