@@ -21,18 +21,13 @@
 #include <linux/clk.h>
 #include <linux/slab.h>
 #include <linux/io.h>
+#include <linux/of.h>
 #include <linux/err.h>
 #include <linux/types.h>
-#include <soc/qcom/socinfo.h>
-#include <linux/msm-bus.h>
-#include <linux/qrng.h>
-#include <linux/fs.h>
-#include <linux/cdev.h>
 #include <linux/delay.h>
 #include <linux/crypto.h>
 #include <crypto/internal/rng.h>
 
-#include <linux/platform_data/qcom_crypto_device.h>
 #include <linux/sched/signal.h>
 
 #define DRIVER_NAME "msm_rng"
@@ -59,32 +54,11 @@ struct msm_rng_device {
 	struct platform_device *pdev;
 	void __iomem *base;
 	struct clk *prng_clk;
-	uint32_t qrng_perf_client;
 	struct mutex rng_lock;
 };
 
-struct msm_rng_device msm_rng_device_info;
 static struct msm_rng_device *msm_rng_dev_cached;
 struct mutex cached_rng_lock;
-static long msm_rng_ioctl(struct file *filp, unsigned int cmd,
-				unsigned long arg)
-{
-	long ret = 0;
-
-	switch (cmd) {
-	case QRNG_IOCTL_RESET_BUS_BANDWIDTH:
-		pr_debug("calling msm_rng_bus_scale(LOW)\n");
-		ret = msm_bus_scale_client_update_request(
-				msm_rng_device_info.qrng_perf_client, 0);
-		if (ret)
-			pr_err("failed qrng_reset_bus_bw, ret = %ld\n", ret);
-		break;
-	default:
-		pr_err("Unsupported IOCTL call\n");
-		break;
-	}
-	return ret;
-}
 
 /*
  *
@@ -95,7 +69,6 @@ static long msm_rng_ioctl(struct file *filp, unsigned int cmd,
 static int msm_rng_direct_read(struct msm_rng_device *msm_rng_dev,
 					void *data, size_t max)
 {
-	struct platform_device *pdev;
 	void __iomem *base;
 	size_t currsize = 0;
 	u32 val = 0;
@@ -103,7 +76,6 @@ static int msm_rng_direct_read(struct msm_rng_device *msm_rng_dev,
 	int ret;
 	int failed = 0;
 
-	pdev = msm_rng_dev->pdev;
 	base = msm_rng_dev->base;
 
 	/* no room for word data */
@@ -112,20 +84,13 @@ static int msm_rng_direct_read(struct msm_rng_device *msm_rng_dev,
 
 	mutex_lock(&msm_rng_dev->rng_lock);
 
-	if (msm_rng_dev->qrng_perf_client) {
-		ret = msm_bus_scale_client_update_request(
-				msm_rng_dev->qrng_perf_client, 1);
-		if (ret) {
-			pr_err("bus_scale_client_update_req failed\n");
-			goto bus_err;
-		}
-	}
 	/* enable PRNG clock */
 	if (msm_rng_dev->prng_clk) {
 		ret = clk_prepare_enable(msm_rng_dev->prng_clk);
 		if (ret) {
 			pr_err("failed to enable prng clock\n");
-			goto err;
+			mutex_unlock(&msm_rng_dev->rng_lock);
+			return 0;
 		}
 	}
 	/* read random data from h/w */
@@ -157,14 +122,7 @@ static int msm_rng_direct_read(struct msm_rng_device *msm_rng_dev,
 	/* vote to turn off clock */
 	if (msm_rng_dev->prng_clk)
 		clk_disable_unprepare(msm_rng_dev->prng_clk);
-err:
-	if (msm_rng_dev->qrng_perf_client) {
-		ret = msm_bus_scale_client_update_request(
-				msm_rng_dev->qrng_perf_client, 0);
-		if (ret)
-			pr_err("bus_scale_client_update_req failed\n");
-	}
-bus_err:
+
 	mutex_unlock(&msm_rng_dev->rng_lock);
 
 	val = 0L;
@@ -194,12 +152,6 @@ static int msm_rng_enable_hw(struct msm_rng_device *msm_rng_dev)
 	unsigned long reg_val = 0;
 	int ret = 0;
 
-	if (msm_rng_dev->qrng_perf_client) {
-		ret = msm_bus_scale_client_update_request(
-				msm_rng_dev->qrng_perf_client, 1);
-		if (ret)
-			pr_err("bus_scale_client_update_req failed\n");
-	}
 	/* Enable the PRNG CLK */
 	if (msm_rng_dev->prng_clk) {
 		ret = clk_prepare_enable(msm_rng_dev->prng_clk);
@@ -236,21 +188,8 @@ static int msm_rng_enable_hw(struct msm_rng_device *msm_rng_dev)
 	if (msm_rng_dev->prng_clk)
 		clk_disable_unprepare(msm_rng_dev->prng_clk);
 
-	if (msm_rng_dev->qrng_perf_client) {
-		ret = msm_bus_scale_client_update_request(
-				msm_rng_dev->qrng_perf_client, 0);
-		if (ret)
-			pr_err("bus_scale_client_update_req failed\n");
-	}
-
 	return 0;
 }
-
-static const struct file_operations msm_rng_fops = {
-	.unlocked_ioctl = msm_rng_ioctl,
-};
-static struct class *msm_rng_class;
-static struct cdev msm_rng_cdev;
 
 static int msm_rng_probe(struct platform_device *pdev)
 {
@@ -259,10 +198,6 @@ static int msm_rng_probe(struct platform_device *pdev)
 	void __iomem *base = NULL;
 	bool configure_qrng = true;
 	int error = 0;
-	int ret = 0;
-	struct device *dev;
-
-	struct msm_bus_scale_pdata *qrng_platform_support = NULL;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (res == NULL) {
@@ -286,42 +221,20 @@ static int msm_rng_probe(struct platform_device *pdev)
 	msm_rng_dev->base = base;
 
 	/* create a handle for clock control */
-	if (pdev->dev.of_node) {
-		if (of_property_read_bool(pdev->dev.of_node,
-					"qcom,no-clock-support")) {
-			msm_rng_dev->prng_clk = NULL;
-		} else {
-			if (of_property_read_bool(pdev->dev.of_node,
-					"qcom,msm-rng-iface-clk")) {
-				msm_rng_dev->prng_clk = clk_get(&pdev->dev,
-							"iface_clk");
-			} else {
-				msm_rng_dev->prng_clk = clk_get(&pdev->dev,
-							 "core_clk");
-			}
+	if (pdev->dev.of_node &&
+	    !of_property_read_bool(pdev->dev.of_node,
+				   "qcom,no-clock-support")) {
+		msm_rng_dev->prng_clk = clk_get(&pdev->dev, "iface_clk");
+		if (IS_ERR(msm_rng_dev->prng_clk)) {
+			msm_rng_dev->prng_clk = clk_get(&pdev->dev, "core_clk");
+			if (IS_ERR(msm_rng_dev->prng_clk))
+				msm_rng_dev->prng_clk = NULL;
 		}
-	}
-
-	if (IS_ERR(msm_rng_dev->prng_clk)) {
-		dev_err(&pdev->dev, "failed to register clock source\n");
-		error = -EPERM;
-		goto err_clk_get;
 	}
 
 	/* save away pdev and register driver data */
 	msm_rng_dev->pdev = pdev;
 	platform_set_drvdata(pdev, msm_rng_dev);
-
-	if (pdev->dev.of_node) {
-		/* Register bus client */
-		qrng_platform_support = msm_bus_cl_get_pdata(pdev);
-		msm_rng_dev->qrng_perf_client = msm_bus_scale_register_client(
-						qrng_platform_support);
-		msm_rng_device_info.qrng_perf_client =
-					msm_rng_dev->qrng_perf_client;
-		if (!msm_rng_dev->qrng_perf_client)
-			pr_err("Unable to register bus client\n");
-	}
 
 	/* Enable rng h/w for the targets which can access the entire
 	 * address space of PRNG.
@@ -346,34 +259,15 @@ static int msm_rng_probe(struct platform_device *pdev)
 		error = -EPERM;
 		goto rollback_clk;
 	}
-	ret = register_chrdev(QRNG_IOC_MAGIC, DRIVER_NAME, &msm_rng_fops);
-
-	msm_rng_class = class_create(THIS_MODULE, "msm-rng");
-	if (IS_ERR(msm_rng_class)) {
-		pr_err("class_create failed\n");
-		return PTR_ERR(msm_rng_class);
-	}
-
-	dev = device_create(msm_rng_class, NULL, MKDEV(QRNG_IOC_MAGIC, 0),
-				NULL, "msm-rng");
-	if (IS_ERR(dev)) {
-		pr_err("Device create failed\n");
-		error = PTR_ERR(dev);
-		goto unregister_chrdev;
-	}
-	cdev_init(&msm_rng_cdev, &msm_rng_fops);
 	msm_rng_dev_cached = msm_rng_dev;
-	return error;
+	return 0;
 
-unregister_chrdev:
-	unregister_chrdev(QRNG_IOC_MAGIC, DRIVER_NAME);
 rollback_clk:
 	if (msm_rng_dev->prng_clk)
 		clk_put(msm_rng_dev->prng_clk);
-err_clk_get:
 	iounmap(msm_rng_dev->base);
 err_iomap:
-	kzfree(msm_rng_dev);
+	kfree_sensitive(msm_rng_dev);
 err_exit:
 	return error;
 }
@@ -382,16 +276,13 @@ static int msm_rng_remove(struct platform_device *pdev)
 {
 	struct msm_rng_device *msm_rng_dev = platform_get_drvdata(pdev);
 
-	unregister_chrdev(QRNG_IOC_MAGIC, DRIVER_NAME);
 	hwrng_unregister(&msm_rng);
 	if (msm_rng_dev->prng_clk)
 		clk_put(msm_rng_dev->prng_clk);
 	iounmap(msm_rng_dev->base);
 	platform_set_drvdata(pdev, NULL);
-	if (msm_rng_dev->qrng_perf_client)
-		msm_bus_scale_unregister_client(msm_rng_dev->qrng_perf_client);
 
-	kzfree(msm_rng_dev);
+	kfree_sensitive(msm_rng_dev);
 	msm_rng_dev_cached = NULL;
 	return 0;
 }
