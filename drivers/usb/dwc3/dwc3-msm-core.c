@@ -4025,9 +4025,9 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse,
 
 	msm_dwc3_perf_vote_enable(mdwc, false);
 	if (dwc != NULL) {
-		if (!mdwc->in_host_mode) {
+		if (!mdwc->in_host_mode && dwc->gadget_driver) {
 			evt = dwc->ev_buf;
-			if ((evt->flags & DWC3_EVENT_PENDING)) {
+			if (evt && (evt->flags & DWC3_EVENT_PENDING)) {
 				dev_dbg(mdwc->dev,
 					"%s: %d device events pending, abort suspend\n",
 					__func__, evt->count / 4);
@@ -4043,9 +4043,11 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse,
 		 */
 		if ((mdwc->dr_mode == USB_DR_MODE_OTG &&
 				mdwc->drd_state == DRD_STATE_PERIPHERAL_SUSPEND) &&
-				(dwc->gadget->state != USB_STATE_CONFIGURED)) {
+				(!dwc->gadget ||
+				 dwc->gadget->state != USB_STATE_CONFIGURED)) {
 			pr_err("%s(): Trying to go in LPM with state:%d\n",
-						__func__, dwc->gadget->state);
+					__func__, dwc->gadget ?
+					dwc->gadget->state : -1);
 			pr_err("%s(): LPM is not performed.\n", __func__);
 			mutex_unlock(&mdwc->suspend_resume_mutex);
 			return -EBUSY;
@@ -4846,7 +4848,8 @@ static int dwc3_msm_vbus_notifier(struct notifier_block *nb,
 		 * HS path.  Only listen for if there are spoof
 		 * connect/disconnect commands.
 		 */
-		if (dwc && dwc->gadget->speed >= USB_SPEED_SUPER && !spoof)
+		if (dwc && dwc->gadget &&
+				dwc->gadget->speed >= USB_SPEED_SUPER && !spoof)
 			return NOTIFY_DONE;
 
 		if (!spoof && mdwc->drd_state != DRD_STATE_UNDEFINED) {
@@ -5320,7 +5323,8 @@ static ssize_t enable_l1_suspend_show(struct device *dev,
 	if (!(mdwc->otg_capable) && (dwc->dr_mode == USB_DR_MODE_HOST))
 		return -EPERM;
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", dwc->gadget->lpm_capable);
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			dwc->gadget ? dwc->gadget->lpm_capable : 0);
 
 }
 
@@ -5344,7 +5348,8 @@ static ssize_t enable_l1_suspend_store(struct device *dev,
 		return ret;
 	}
 
-	dwc->gadget->lpm_capable = enable_l1;
+	if (dwc->gadget)
+		dwc->gadget->lpm_capable = enable_l1;
 	dwc->usb2_gadget_lpm_disable = !enable_l1;
 
 	pr_info("dwc3 gadget lpm : %s. Perform a plugout/plugin\n",
@@ -7083,10 +7088,6 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 			dwc3_msm_clear_dp_only_params(mdwc);
 		}
 
-		usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
-		if (dwc->dr_mode == USB_DR_MODE_OTG)
-			flush_work(&dwc->drd_work);
-
 		usb_phy_notify_disconnect(mdwc->hs_phy, USB_SPEED_HIGH);
 		if (mdwc->ss_phy->flags & PHY_HOST_MODE) {
 			usb_phy_notify_disconnect(mdwc->ss_phy,
@@ -7100,6 +7101,11 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 
 		dwc3_msm_write_reg_field(mdwc->base, DWC3_GUSB3PIPECTL(0),
 				DWC3_GUSB3PIPECTL_SUSPHY, 0);
+
+		/* Gadget creation is deferred to start_peripheral. */
+		if (dwc->xhci)
+			dwc3_host_exit(dwc);
+		dwc3_set_prtcap(dwc, DWC3_GCTL_PRTCAP_DEVICE, false);
 
 		/* wait for LPM, to ensure h/w is reset after stop_host */
 		set_bit(WAIT_FOR_LPM, &mdwc->inputs);
@@ -7208,6 +7214,19 @@ static int dwc3_otg_start_peripheral(struct dwc3_msm *mdwc, int on)
 		}
 
 		usb_role_switch_set_role(mdwc->dwc3_drd_sw, USB_ROLE_DEVICE);
+		if (dwc->dr_mode == USB_DR_MODE_OTG)
+			flush_work(&dwc->drd_work);
+
+		/* Recreate the gadget removed by a host session. */
+		if (!dwc->gadget) {
+			dwc3_core_soft_reset(dwc);
+			dwc3_event_buffers_setup(dwc);
+			ret = dwc3_gadget_init(dwc);
+			if (ret)
+				dev_err(mdwc->dev,
+					"failed to initialize gadget %d\n", ret);
+		}
+
 		cpu_latency_qos_add_request(&mdwc->pm_qos_req_dma,
 					    PM_QOS_DEFAULT_VALUE);
 		clk_set_rate(mdwc->core_clk, mdwc->core_clk_rate);
