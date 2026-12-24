@@ -649,6 +649,9 @@ int firmware_fallback_sysfs(struct firmware *fw, const char *name,
 			    u32 opt_flags,
 			    int ret)
 {
+	if (system_state < SYSTEM_RUNNING)
+		return ret;
+
 	if (!fw_run_sysfs_fallback(opt_flags))
 		return ret;
 
