@@ -50,6 +50,8 @@
 #include "multiuser.h"
 
 /* the file system name */
+#define SDCARDFS_SUPER_MAGIC 0x5dca2df5
+
 #define SDCARDFS_NAME "sdcardfs"
 
 /* sdcardfs root inode number */
@@ -228,12 +230,12 @@ struct sdcardfs_sb_info {
 	 * to sdcardfs_mount_options (Android 4.4 support)
 	 */
 	struct sdcardfs_mount_options options;
+	struct sdcardfs_vfsmount_options vfsopts;
 	spinlock_t lock;	/* protects obbpath */
 	char *obbpath_s;
 	struct path obbpath;
 	void *pkgl_id;
 	struct list_head list;
-	struct notifier_block fscrypt_nb;
 };
 
 /*
@@ -412,12 +414,11 @@ static inline void set_top(struct sdcardfs_inode_info *info,
 	spin_unlock(&info->top_lock);
 }
 
-static inline int get_gid(struct vfsmount *mnt,
-		struct super_block *sb,
+static inline int get_gid(struct super_block *sb,
 		struct sdcardfs_inode_data *data)
 {
-	struct sdcardfs_vfsmount_options *vfsopts = mnt->data;
 	struct sdcardfs_sb_info *sbi = SDCARDFS_SB(sb);
+	struct sdcardfs_vfsmount_options *vfsopts = &sbi->vfsopts;
 
 	if (vfsopts->gid == AID_SDCARD_RW && !sbi->options.default_normal)
 		/* As an optimization, certain trusted system components only run
@@ -431,13 +432,13 @@ static inline int get_gid(struct vfsmount *mnt,
 		return multiuser_get_uid(data->userid, vfsopts->gid);
 }
 
-static inline int get_mode(struct vfsmount *mnt,
-		struct sdcardfs_inode_info *info,
+static inline int get_mode(struct sdcardfs_inode_info *info,
 		struct sdcardfs_inode_data *data)
 {
 	int owner_mode;
 	int filtered_mode;
-	struct sdcardfs_vfsmount_options *opts = mnt->data;
+	struct sdcardfs_sb_info *sbi = SDCARDFS_SB(info->vfs_inode.i_sb);
+	struct sdcardfs_vfsmount_options *opts = &sbi->vfsopts;
 	int visible_mode = 0775 & ~opts->mask;
 
 
@@ -557,7 +558,7 @@ static inline int prepare_dir(const char *path_s, uid_t uid, gid_t gid, mode_t m
 		goto out_unlock;
 	}
 
-	err = vfs_mkdir2(parent.mnt, d_inode(parent.dentry), dent, mode);
+	err = vfs_mkdir(mnt_user_ns(parent.mnt), d_inode(parent.dentry), dent, mode);
 	if (err) {
 		if (err == -EEXIST)
 			err = 0;
@@ -568,7 +569,7 @@ static inline int prepare_dir(const char *path_s, uid_t uid, gid_t gid, mode_t m
 	attrs.ia_gid = make_kgid(&init_user_ns, gid);
 	attrs.ia_valid = ATTR_UID | ATTR_GID;
 	inode_lock(d_inode(dent));
-	notify_change2(parent.mnt, dent, &attrs, NULL);
+	notify_change(mnt_user_ns(parent.mnt), dent, &attrs, NULL);
 	inode_unlock(d_inode(dent));
 
 out_dput:

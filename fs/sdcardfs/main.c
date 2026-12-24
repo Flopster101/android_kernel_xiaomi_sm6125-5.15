@@ -213,6 +213,7 @@ static int __sdcardfs_fill_super(
 
 	sb_info = sb->s_fs_info;
 	copy_sb_opts(&sb_info->options, fc);
+	sb_info->vfsopts = *mntopts;
 	if (opts->debug) {
 		pr_info("sdcardfs : options - debug:%d\n", opts->debug);
 		pr_info("sdcardfs : options - gid:%d\n", mntopts->gid);
@@ -289,8 +290,6 @@ static int __sdcardfs_fill_super(
 	list_add(&sb_info->list, &sdcardfs_super_list);
 	mutex_unlock(&sdcardfs_super_list_lock);
 
-	sb_info->fscrypt_nb.notifier_call = sdcardfs_on_fscrypt_key_removed;
-	fscrypt_register_key_removal_notifier(&sb_info->fscrypt_nb);
 
 	if (!(fc->sb_flags & SB_SILENT))
 		pr_info("sdcardfs: mounted on top of %s type %s\n",
@@ -319,19 +318,12 @@ static int sdcardfs_get_tree(struct fs_context *fc)
 			__sdcardfs_fill_super);
 }
 
-void *sdcardfs_alloc_mnt_data(void)
-{
-	return kmalloc(sizeof(struct sdcardfs_vfsmount_options), GFP_KERNEL);
-}
-
 void sdcardfs_kill_sb(struct super_block *sb)
 {
 	struct sdcardfs_sb_info *sbi;
 
 	if (sb->s_magic == SDCARDFS_SUPER_MAGIC && sb->s_fs_info) {
 		sbi = SDCARDFS_SB(sb);
-
-		fscrypt_unregister_key_removal_notifier(&sbi->fscrypt_nb);
 
 		mutex_lock(&sdcardfs_super_list_lock);
 		list_del(&sbi->list);
@@ -354,6 +346,7 @@ static int sdcardfs_reconfigure_context(struct fs_context *fc)
 	struct sdcardfs_sb_info *sbi = SDCARDFS_SB(fc->root->d_sb);
 
 	sbi->options.debug = fc_opts->opts.debug;
+	sbi->vfsopts = fc_opts->vfsopts;
 	if (sbi->options.debug) {
 		pr_info("sdcardfs : options - debug:%d\n", sbi->options.debug);
 		pr_info("sdcardfs : options - gid:%d\n", fc_opts->vfsopts.gid);
@@ -401,7 +394,6 @@ static int sdcardfs_init_fs_context(struct fs_context *fc)
 static struct file_system_type sdcardfs_fs_type = {
 	.owner		= THIS_MODULE,
 	.name		= SDCARDFS_NAME,
-	.alloc_mnt_data = sdcardfs_alloc_mnt_data,
 	.kill_sb	= sdcardfs_kill_sb,
 	.init_fs_context = sdcardfs_init_fs_context,
 	.fs_flags	= 0,
