@@ -1469,13 +1469,16 @@ int msm_camera_power_up(struct msm_camera_power_ctrl_t *ctrl,
 			if (power_setting->config_val)
 				ctrl->clk_info[power_setting->seq_val]
 					.clk_rate = power_setting->config_val;
-			rc = msm_camera_clk_enable(ctrl->dev,
-				ctrl->clk_info, ctrl->clk_ptr,
-				ctrl->clk_info_size, true);
-			if (rc < 0) {
-				pr_err_ratelimited("%s: clk enable failed\n",
-					__func__);
-				goto power_up_failed;
+			if (!ctrl->clk_enabled) {
+				rc = msm_camera_clk_enable(ctrl->dev,
+					ctrl->clk_info, ctrl->clk_ptr,
+					ctrl->clk_info_size, true);
+				if (rc < 0) {
+					pr_err_ratelimited("%s: clk enable failed\n",
+						__func__);
+					goto power_up_failed;
+				}
+				ctrl->clk_enabled = true;
 			}
 			break;
 		case SENSOR_GPIO:
@@ -1668,10 +1671,13 @@ int msm_camera_power_down(struct msm_camera_power_ctrl_t *ctrl,
 		CDBG("%s type %d\n", __func__, pd->seq_type);
 		switch (pd->seq_type) {
 		case SENSOR_CLK:
-			msm_camera_clk_enable(ctrl->dev,
-				ctrl->clk_info, ctrl->clk_ptr,
-				ctrl->clk_info_size, false);
-				break;
+			if (ctrl->clk_enabled) {
+				msm_camera_clk_enable(ctrl->dev,
+					ctrl->clk_info, ctrl->clk_ptr,
+					ctrl->clk_info_size, false);
+				ctrl->clk_enabled = false;
+			}
+			break;
 		case SENSOR_GPIO:
 			if (pd->seq_val >= SENSOR_GPIO_MAX ||
 				!ctrl->gpio_conf->gpio_num_info) {
