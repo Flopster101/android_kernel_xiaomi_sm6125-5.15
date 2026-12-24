@@ -646,6 +646,103 @@ static int __mmc_blk_ioctl_cmd(struct mmc_card *card, struct mmc_blk_data *md,
 	return err;
 }
 
+#if IS_ENABLED(CONFIG_MMC_BLOCK_RPMB_LEGACY)
+static int mmc_blk_ioctl_rpmb_copy_to_user(struct mmc_ioc_cmd __user *ic_ptr,
+					   struct mmc_blk_ioc_data *idata)
+{
+	struct mmc_ioc_cmd *ic = &idata->ic;
+
+	if (copy_to_user(&(ic_ptr->response), ic->response,
+			 sizeof(ic->response)))
+		return -EFAULT;
+
+	if (!ic->write_flag && idata->buf_bytes) {
+		if (copy_to_user((void __user *)(unsigned long)ic->data_ptr,
+				 idata->buf, idata->buf_bytes))
+			return -EFAULT;
+	}
+
+	return 0;
+}
+
+static int mmc_blk_ioctl_rpmb_cmd(struct block_device *bdev,
+	struct mmc_ioc_rpmb __user *ic_ptr)
+{
+	struct mmc_blk_ioc_data *idata[MMC_IOC_MAX_RPMB_CMD] = { NULL };
+	struct mmc_blk_data *md;
+	struct mmc_card *card;
+	struct mmc_queue *mq;
+	struct mmc_rpmb_data rpmb;
+	struct request *req;
+	int i, num_cmds = 0;
+	int err = 0, ioc_err = 0;
+
+	if (!capable(CAP_SYS_RAWIO))
+		return -EPERM;
+
+	md = mmc_blk_get(bdev->bd_disk);
+	if ((!md) || (!(md->area_type & MMC_BLK_DATA_AREA_RPMB))) {
+		if (md)
+			mmc_blk_put(md);
+		return -EINVAL;
+	}
+
+	memset(&rpmb, 0, sizeof(rpmb));
+	rpmb.part_index = md->part_type;
+
+	for (i = 0; i < MMC_IOC_MAX_RPMB_CMD; i++) {
+		idata[i] = mmc_blk_ioctl_copy_from_user(&ic_ptr->cmds[i]);
+		if (IS_ERR(idata[i])) {
+			err = PTR_ERR(idata[i]);
+			idata[i] = NULL;
+			goto cmd_err;
+		}
+		if (!idata[i]->ic.opcode)
+			break;
+		idata[i]->rpmb = &rpmb;
+		num_cmds++;
+	}
+
+	if (!num_cmds)
+		goto cmd_err;
+
+	card = md->queue.card;
+	if (IS_ERR(card)) {
+		err = PTR_ERR(card);
+		goto cmd_err;
+	}
+
+	mq = &md->queue;
+	req = blk_get_request(mq->queue,
+		idata[0]->ic.write_flag ? REQ_OP_DRV_OUT : REQ_OP_DRV_IN, 0);
+	if (IS_ERR(req)) {
+		err = PTR_ERR(req);
+		goto cmd_err;
+	}
+	req_to_mmc_queue_req(req)->drv_op = MMC_DRV_OP_IOCTL_RPMB;
+	req_to_mmc_queue_req(req)->drv_op_result = -EIO;
+	req_to_mmc_queue_req(req)->drv_op_data = idata;
+	req_to_mmc_queue_req(req)->ioc_count = num_cmds;
+	blk_execute_rq(NULL, req, 0);
+	ioc_err = req_to_mmc_queue_req(req)->drv_op_result;
+
+	for (i = 0; i < num_cmds && !err; i++)
+		err = mmc_blk_ioctl_rpmb_copy_to_user(&ic_ptr->cmds[i], idata[i]);
+
+	blk_put_request(req);
+
+cmd_err:
+	for (i = 0; i < MMC_IOC_MAX_RPMB_CMD; i++) {
+		if (!idata[i])
+			continue;
+		kfree(idata[i]->buf);
+		kfree(idata[i]);
+	}
+	mmc_blk_put(md);
+	return ioc_err ? ioc_err : err;
+}
+#endif /* CONFIG_MMC_BLOCK_RPMB_LEGACY */
+
 static int mmc_blk_ioctl_cmd(struct mmc_blk_data *md,
 			     struct mmc_ioc_cmd __user *ic_ptr,
 			     struct mmc_rpmb_data *rpmb)
@@ -804,6 +901,11 @@ static int mmc_blk_ioctl(struct block_device *bdev, fmode_t mode,
 					NULL);
 		mmc_blk_put(md);
 		return ret;
+#if IS_ENABLED(CONFIG_MMC_BLOCK_RPMB_LEGACY)
+	case MMC_IOC_RPMB_CMD:
+		return mmc_blk_ioctl_rpmb_cmd(bdev,
+				(struct mmc_ioc_rpmb __user *)arg);
+#endif
 	case MMC_IOC_MULTI_CMD:
 		ret = mmc_blk_check_blkdev(bdev);
 		if (ret)
@@ -2764,6 +2866,7 @@ static int mmc_blk_alloc_parts(struct mmc_card *card, struct mmc_blk_data *md)
 		return 0;
 
 	for (idx = 0; idx < card->nr_parts; idx++) {
+#if !IS_ENABLED(CONFIG_MMC_BLOCK_RPMB_LEGACY)
 		if (card->part[idx].area_type & MMC_BLK_DATA_AREA_RPMB) {
 			/*
 			 * RPMB partitions does not provide block access, they
@@ -2777,7 +2880,9 @@ static int mmc_blk_alloc_parts(struct mmc_card *card, struct mmc_blk_data *md)
 				card->part[idx].name);
 			if (ret)
 				return ret;
-		} else if (card->part[idx].size) {
+		} else
+#endif
+		if (card->part[idx].size) {
 			ret = mmc_blk_alloc_part(card, md,
 				card->part[idx].part_cfg,
 				card->part[idx].size >> 9,

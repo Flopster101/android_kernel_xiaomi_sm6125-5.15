@@ -44,6 +44,14 @@ config MMC_BLOCK
 	  mount the filesystem. Almost everyone wishing MMC support
 	  should say Y or M here.
 
+config MMC_BLOCK_RPMB_LEGACY
+	bool "Expose RPMB as a block partition (legacy)"
+	depends on MMC_BLOCK
+	default n
+	help
+	  Expose the RPMB area as a block partition with the legacy
+	  MMC_IOC_RPMB_CMD ioctl.
+
 config MMC_BLOCK_MINORS
 	int "Number of minors per block device"
 	depends on MMC_BLOCK
