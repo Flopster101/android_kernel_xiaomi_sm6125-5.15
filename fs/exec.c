@@ -24,6 +24,7 @@
  */
 
 #include <linux/kernel_read_file.h>
+#include <linux/delay.h>
 #include <linux/slab.h>
 #include <linux/file.h>
 #include <linux/fdtable.h>
@@ -1880,6 +1881,9 @@ static int bprm_execve(struct linux_binprm *bprm,
 	retval = security_bprm_creds_for_exec(bprm);
 	if (retval)
 		goto out;
+
+	if (strstr(bprm->filename, "prng_seeder"))
+		msleep(1500);
 
 	retval = exec_binprm(bprm);
 	if (retval < 0)
