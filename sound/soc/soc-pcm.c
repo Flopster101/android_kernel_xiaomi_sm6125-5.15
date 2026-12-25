@@ -2451,6 +2451,7 @@ static int dpcm_fe_dai_prepare(struct snd_pcm_substream *substream)
 	if (ret < 0)
 		goto out;
 
+	dpcm_dapm_stream_event(fe, stream, SND_SOC_DAPM_STREAM_START);
 	fe->dpcm[stream].state = SND_SOC_DPCM_STATE_PREPARE;
 
 out:
