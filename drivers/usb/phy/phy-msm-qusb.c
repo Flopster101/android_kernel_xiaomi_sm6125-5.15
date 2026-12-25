@@ -182,6 +182,8 @@ struct qusb_phy {
 	bool			vbus_active;
 	bool			id_state;
 	struct power_supply	*usb_psy;
+	unsigned int		vbus_draw;
+	struct work_struct	vbus_draw_work;
 	struct delayed_work	port_det_w;
 	enum port_state		port_state;
 	unsigned int		dcd_timeout;
@@ -802,6 +804,44 @@ static int qusb_phy_notify_disconnect(struct usb_phy *phy,
 
 	dev_dbg(phy->dev, "QUSB PHY: connect notification cable_connected=%d\n",
 							qphy->cable_connected);
+	return 0;
+}
+
+static void qusb_phy_vbus_draw_work(struct work_struct *w)
+{
+	struct qusb_phy *qphy = container_of(w, struct qusb_phy,
+						vbus_draw_work);
+	union power_supply_propval val = {0};
+	int ret;
+
+	if (!qphy->usb_psy) {
+		qphy->usb_psy = power_supply_get_by_name("usb");
+		if (!qphy->usb_psy) {
+			dev_err(qphy->phy.dev, "Could not get usb psy\n");
+			return;
+		}
+	}
+
+	dev_info(qphy->phy.dev, "Avail curr from USB = %u\n", qphy->vbus_draw);
+
+	val.intval = 1000 * qphy->vbus_draw;
+	ret = power_supply_set_property(qphy->usb_psy,
+				POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &val);
+	if (ret)
+		dev_dbg(qphy->phy.dev,
+			"Error (%d) setting input current limit\n", ret);
+}
+
+static int qusb_phy_set_power(struct usb_phy *phy, unsigned int mA)
+{
+	struct qusb_phy *qphy = container_of(phy, struct qusb_phy, phy);
+
+	if (qphy->cable_connected && (mA == 0))
+		return 0;
+
+	qphy->vbus_draw = mA;
+	schedule_work(&qphy->vbus_draw_work);
+
 	return 0;
 }
 #define DP_PULSE_WIDTH_MSEC 200
@@ -1668,6 +1708,7 @@ static int qusb_phy_probe(struct platform_device *pdev)
 	}
 
 	mutex_init(&qphy->phy_lock);
+	INIT_WORK(&qphy->vbus_draw_work, qusb_phy_vbus_draw_work);
 	platform_set_drvdata(pdev, qphy);
 
 	qphy->phy.label			= "msm-qusb-phy";
@@ -1677,6 +1718,7 @@ static int qusb_phy_probe(struct platform_device *pdev)
 	qphy->phy.type			= USB_PHY_TYPE_USB2;
 	qphy->phy.notify_connect        = qusb_phy_notify_connect;
 	qphy->phy.notify_disconnect     = qusb_phy_notify_disconnect;
+	qphy->phy.set_power		= qusb_phy_set_power;
 	qphy->phy.charger_detect	= qusb_phy_drive_dp_pulse;
 
 	/*
@@ -1748,6 +1790,9 @@ static int qusb_phy_remove(struct platform_device *pdev)
 
 	debugfs_remove_recursive(qphy->root);
 	usb_remove_phy(&qphy->phy);
+	cancel_work_sync(&qphy->vbus_draw_work);
+	if (qphy->usb_psy)
+		power_supply_put(qphy->usb_psy);
 	qphy->cable_connected = false;
 	qusb_phy_set_suspend(&qphy->phy, true);
 
