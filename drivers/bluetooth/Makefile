@@ -26,6 +26,7 @@ obj-$(CONFIG_BT_BCM)		+= btbcm.o
 obj-$(CONFIG_BT_RTL)		+= btrtl.o
 obj-$(CONFIG_BT_QCA)		+= btqca.o
 obj-$(CONFIG_MSM_BT_POWER)	+= bluetooth-power.o
+ccflags-$(CONFIG_BTFM_SLIM)	+= -I$(srctree)/techpack/bt/slimbus
 
 obj-$(CONFIG_BT_VIRTIO)		+= virtio_bt.o
 

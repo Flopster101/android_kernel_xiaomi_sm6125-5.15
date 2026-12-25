@@ -759,6 +759,20 @@ int get_chipset_version(void)
 	return soc_id;
 }
 
+#if IS_ENABLED(CONFIG_BTFM_SLIM)
+int btpower_register_slimdev(struct device *dev)
+{
+	return bt_register_slimdev(dev);
+}
+EXPORT_SYMBOL(btpower_register_slimdev);
+
+int btpower_get_chipset_version(void)
+{
+	return get_chipset_version();
+}
+EXPORT_SYMBOL(btpower_get_chipset_version);
+#endif
+
 static long bt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	int ret = 0, pwr_cntrl = 0;

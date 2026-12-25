@@ -208,6 +208,7 @@ source "drivers/android/Kconfig"
 source "drivers/gpu/trace/Kconfig"
 
 source "$(shell,test -f $(srctree)/techpack/graphics/Kconfig && echo techpack/graphics/Kconfig || echo /dev/null)"
+source "$(shell,test -f $(srctree)/techpack/bt/slimbus/Kconfig && echo techpack/bt/slimbus/Kconfig || echo /dev/null)"
 source "$(shell,test -f $(srctree)/techpack/wlan/platform/cnss_utils/Kconfig && echo techpack/wlan/platform/cnss_utils/Kconfig || echo /dev/null)"
 source "$(shell,test -f $(srctree)/techpack/wlan/platform/icnss2/Kconfig && echo techpack/wlan/platform/icnss2/Kconfig || echo /dev/null)"
 source "$(shell,test -f $(srctree)/techpack/wlan/qcacld-3.0/Kconfig && echo techpack/wlan/qcacld-3.0/Kconfig || echo /dev/null)"
