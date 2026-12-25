@@ -4455,7 +4455,7 @@ static int smblib_handle_usb_current(struct smb_charger *chg,
 			if (rc < 0)
 				return rc;
 		}
-	} else {
+	} else if (chg->real_charger_type == POWER_SUPPLY_TYPE_USB) {
 		rc = smblib_get_prop_usb_present(chg, &val);
 		if (!rc && !val.intval)
 			return 0;
