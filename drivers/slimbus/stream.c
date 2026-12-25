@@ -447,6 +447,7 @@ int slim_stream_disable(struct slim_stream_runtime *stream)
 			return ret;
 		}
 		mutex_unlock(&ctrl->stream_lock);
+		return 0;
 	}
 
 	ret = slim_do_transfer(ctrl, &txn);
