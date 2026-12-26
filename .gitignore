@@ -166,3 +166,9 @@ arch/*/boot/dts/vendor
 
 # Documentation toolchain
 sphinx_*/
+
+# ckbuild
+/out/
+/build/tmp
+/build/*.zip
+log.txt
