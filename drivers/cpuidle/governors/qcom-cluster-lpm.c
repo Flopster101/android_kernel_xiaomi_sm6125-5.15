@@ -148,12 +148,12 @@ static void cluster_predict(struct lpm_cluster *cluster_gov)
 		uint32_t count = 0;
 		u64 residency = genpd->states[j].residency_ns;
 
+		do_div(residency, NSEC_PER_USEC);
 		avg_residency = 0;
 		for (i = 0; i < MAXSAMPLES; i++) {
 
 			if ((cluster_gov->history[i].mode == j) &&
-			    (cluster_gov->history[i].residency <
-					do_div(residency, NSEC_PER_USEC))) {
+			    (cluster_gov->history[i].residency < residency)) {
 				count++;
 				avg_residency +=
 					cluster_gov->history[i].residency;
@@ -262,7 +262,8 @@ static void cluster_power_down(struct lpm_cluster *cluster_gov)
 	trace_cluster_pred_select(genpd->state_idx, genpd->next_wakeup,
 				  0, cluster_gov->predicted, cluster_gov->next_wakeup);
 	if (idx >= genpd->state_count - 1) {
-		clear_cpu_predict_history();
+		if (list_empty(&genpd->child_links))
+			clear_cpu_predict_history();
 		clear_cluster_history(cluster_gov);
 		return;
 	}
