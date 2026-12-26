@@ -1012,7 +1012,18 @@ static int waltgov_init(struct cpufreq_policy *policy)
 	tunables->target_load_thresh = DEFAULT_TARGET_LOAD_THRESH;
 	tunables->target_load_shift = DEFAULT_TARGET_LOAD_SHIFT;
 
-	if (is_min_cluster_cpu(policy->cpu))
+	if (IS_ENABLED(CONFIG_ARCH_TRINKET)) {
+		tunables->hispeed_load = 80;
+		tunables->down_rate_limit_us = 10000;
+		tunables->pl = true;
+		if (is_min_cluster_cpu(policy->cpu)) {
+			tunables->hispeed_freq = 1305600;
+			tunables->rtg_boost_freq = 1305600;
+		} else {
+			tunables->hispeed_freq = 1401600;
+			tunables->rtg_boost_freq = 1401600;
+		}
+	} else if (is_min_cluster_cpu(policy->cpu))
 		tunables->rtg_boost_freq = DEFAULT_SILVER_RTG_BOOST_FREQ;
 	else if (is_max_cluster_cpu(policy->cpu))
 		tunables->rtg_boost_freq = DEFAULT_PRIME_RTG_BOOST_FREQ;
