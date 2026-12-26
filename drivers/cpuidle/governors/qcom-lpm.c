@@ -219,6 +219,9 @@ static uint64_t find_deviation(struct lpm_cpu *cpu_gov, int *samples_history,
 				avg > max_state->target_residency)
 				return 0;
 
+			if (!avg)
+				avg = 1;
+
 			cpu_gov->next_pred_time = ktime_to_us(cpu_gov->now) + avg;
 			return avg;
 		}
@@ -303,7 +306,7 @@ static void cpu_predict(struct lpm_cpu *cpu_gov, u64 duration_ns)
 
 		if (count >= PRED_PREMATURE_CNT) {
 			do_div(avg_residency, count);
-			cpu_gov->predicted = avg_residency;
+			cpu_gov->predicted = avg_residency ? avg_residency : 1;
 			cpu_gov->next_pred_time = ktime_to_us(cpu_gov->now)
 								+ cpu_gov->predicted;
 			cpu_gov->pred_type = LPM_PRED_PREMATURE_EXITS;
@@ -548,8 +551,13 @@ static int start_prediction_timer(struct lpm_cpu *cpu_gov, int duration_us)
 	if (!cpu_gov->predicted || cpu_gov->last_idx >= last_level)
 		return 0;
 
-	if (cpu_gov->next_wakeup > cpu_gov->next_pred_time)
-		cpu_gov->next_wakeup = cpu_gov->next_pred_time;
+	if (cpu_gov->next_pred_time > 0) {
+		ktime_t pred_wakeup = ns_to_ktime(cpu_gov->next_pred_time *
+						  NSEC_PER_USEC);
+
+		if (ktime_before(pred_wakeup, cpu_gov->next_wakeup))
+			cpu_gov->next_wakeup = pred_wakeup;
+	}
 
 	s = &cpu_gov->drv->states[0];
 	max_residency  = s[cpu_gov->last_idx + 1].target_residency - 1;
@@ -700,6 +708,7 @@ static void lpm_idle_enter(void *unused, int *state, struct cpuidle_device *dev)
 	if (cpu_gov->ipi_pending) {
 		reason = UPDATE_REASON(*state, LPM_SELECT_STATE_IPI_PENDING);
 		*state = 0;
+		cpu_gov->last_idx = 0;
 		trace_lpm_gov_select(*state, 0xdeaffeed, 0xdeaffeed, reason);
 	}
 	spin_unlock_irqrestore(&cpu_gov->lock, flags);
