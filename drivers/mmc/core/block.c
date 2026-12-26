@@ -98,7 +98,9 @@ static int max_devices;
 #define MAX_DEVICES 256
 
 static DEFINE_IDA(mmc_blk_ida);
+#if !IS_ENABLED(CONFIG_MMC_BLOCK_RPMB_LEGACY)
 static DEFINE_IDA(mmc_rpmb_ida);
+#endif
 
 struct mmc_blk_busy_data {
 	struct mmc_card *card;
@@ -2701,6 +2703,7 @@ static int mmc_blk_alloc_part(struct mmc_card *card,
 	return 0;
 }
 
+#if !IS_ENABLED(CONFIG_MMC_BLOCK_RPMB_LEGACY)
 /**
  * mmc_rpmb_ioctl() - ioctl handler for the RPMB chardev
  * @filp: the character device file
@@ -2844,6 +2847,7 @@ out_put_device:
 	put_device(&rpmb->dev);
 	return ret;
 }
+#endif /* !CONFIG_MMC_BLOCK_RPMB_LEGACY */
 
 static void mmc_blk_remove_rpmb_part(struct mmc_rpmb_data *rpmb)
 
