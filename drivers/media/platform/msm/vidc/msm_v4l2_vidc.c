@@ -230,14 +230,6 @@ static int msm_v4l2_g_parm(struct file *file, void *fh,
 	return 0;
 }
 
-static int msm_v4l2_g_crop(struct file *file, void *fh,
-			struct v4l2_crop *a)
-{
-	struct msm_vidc_inst *vidc_inst = get_vidc_inst(file, fh);
-
-	return msm_vidc_g_crop(vidc_inst, a);
-}
-
 static int msm_v4l2_enum_framesizes(struct file *file, void *fh,
 				struct v4l2_frmsizeenum *fsize)
 {
@@ -499,8 +491,9 @@ static const struct of_device_id msm_vidc_dt_match[] = {
 	{}
 };
 static int msm_vidc_register_video_device(enum session_type sess_type,
-		int nr, struct msm_vidc_core *core, struct device *dev)
+		int nr, struct msm_vidc_core *core)
 {
+	struct device *dev;
 	int rc = 0;
 
 	core->vdev[sess_type].vdev.release =
@@ -534,7 +527,6 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 {
 	int rc = 0;
 	struct msm_vidc_core *core;
-	struct device *dev;
 	int nr = BASE_DEVICE_NUMBER;
 
 	place_marker("M - DRIVER Video Start");
@@ -572,7 +564,7 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 
 	/* setup the decoder device */
 	rc = msm_vidc_register_video_device(MSM_VIDC_DECODER,
-			nr, core, dev);
+			nr, core);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to register video decoder\n");
 		goto err_dec;
@@ -580,7 +572,7 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 
 	/* setup the encoder device */
 	rc = msm_vidc_register_video_device(MSM_VIDC_ENCODER,
-			nr + 1, core, dev);
+			nr + 1, core);
 	if (rc) {
 		dprintk(VIDC_ERR, "Failed to register video encoder\n");
 		goto err_enc;
@@ -589,7 +581,7 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 	/* setup the cvp device */
 	if (core->resources.domain_cvp) {
 		rc = msm_vidc_register_video_device(MSM_VIDC_CVP,
-				nr + 2, core, dev);
+				nr + 2, core);
 		if (rc) {
 			dprintk(VIDC_ERR, "Failed to register video CVP\n");
 			goto err_cvp;
