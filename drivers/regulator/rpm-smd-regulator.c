@@ -1628,6 +1628,10 @@ static void rpm_vreg_create_debugfs(struct rpm_regulator *reg)
 		is_debugfs_created = true;
 	}
 }
+#else
+static inline void rpm_vreg_create_debugfs(struct rpm_regulator *reg)
+{
+}
 #endif
 
 /*

@@ -83,14 +83,4 @@ enum rpm_regulator_mode {
 	RPM_REGULATOR_MODE_HPM,
 };
 
-#ifdef CONFIG_DEBUG_FS
-
-static void rpm_vreg_create_debugfs(struct rpm_regulator *reg);
-
-#else
-
-static inline void rpm_vreg_create_debugfs(struct rpm_regulator *reg)
-{
-}
-#endif
 #endif
