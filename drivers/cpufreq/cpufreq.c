@@ -25,6 +25,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm_qos.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
@@ -781,6 +782,14 @@ static ssize_t show_scaling_governor(struct cpufreq_policy *policy, char *buf)
 	return -EINVAL;
 }
 
+static bool task_is_init_gov_writer(void)
+{
+	char comm[TASK_COMM_LEN];
+
+	get_task_comm(comm, current);
+	return !strcmp(comm, "init") || !strcmp(comm, "init.qcom.post_");
+}
+
 /*
  * store_scaling_governor - store policy for the specified CPU
  */
@@ -789,6 +798,9 @@ static ssize_t store_scaling_governor(struct cpufreq_policy *policy,
 {
 	char str_governor[16];
 	int ret;
+
+	if (task_is_init_gov_writer())
+		return count;
 
 	ret = sscanf(buf, "%15s", str_governor);
 	if (ret != 1)
