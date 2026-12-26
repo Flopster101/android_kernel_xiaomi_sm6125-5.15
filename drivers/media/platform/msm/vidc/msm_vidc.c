@@ -585,6 +585,15 @@ int msm_vidc_dqbuf(void *instance, struct v4l2_buffer *b)
 
 	mutex_lock(&q->lock);
 	rc = vb2_dqbuf(&q->vb2_bufq, b, true);
+	if (!rc && b->index < q->vb2_bufq.num_buffers &&
+	    q->vb2_bufq.bufs[b->index]) {
+		struct vb2_v4l2_buffer *vbuf =
+			to_vb2_v4l2_buffer(q->vb2_bufq.bufs[b->index]);
+
+		/* vb2 strips bit 0x80 as V4L2_BUF_FLAG_IN_REQUEST. */
+		if (vbuf->flags & V4L2_QCOM_BUF_END_OF_SUBFRAME)
+			b->flags |= V4L2_QCOM_BUF_END_OF_SUBFRAME;
+	}
 	mutex_unlock(&q->lock);
 	if (rc == -EAGAIN) {
 		return rc;
