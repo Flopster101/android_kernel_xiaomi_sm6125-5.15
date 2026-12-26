@@ -5131,7 +5131,11 @@ static void walt_init(struct work_struct *work)
 	input_boost_init();
 	core_ctl_init();
 	walt_boost_init();
-	waltgov_register();
+	if (!waltgov_register()) {
+#ifdef CONFIG_SCHED_WALT_DEFAULT_GOV
+		cpufreq_set_default_governor("walt");
+#endif
+	}
 
 	i = match_string(sched_feat_names, __SCHED_FEAT_NR, "TTWU_QUEUE");
 	if (i >= 0) {

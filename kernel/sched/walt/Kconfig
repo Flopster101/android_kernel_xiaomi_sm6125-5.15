@@ -13,6 +13,13 @@ config SCHED_WALT
 	used to guide task placement as well as task frequency requirements
 	for cpufreq governors.
 
+config SCHED_WALT_DEFAULT_GOV
+	bool "Switch CPUFreq policies to walt governor when registered"
+	depends on SCHED_WALT && CPU_FREQ
+	help
+	  Boot with the configured default CPUFreq governor and switch
+	  active and future policies to walt once walt registers.
+
 config SCHED_WALT_DEBUG
 	tristate "WALT debug module"
 	depends on SCHED_WALT
