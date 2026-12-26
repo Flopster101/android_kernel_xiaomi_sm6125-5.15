@@ -2477,6 +2477,40 @@ int cpufreq_register_governor(struct cpufreq_governor *governor)
 }
 EXPORT_SYMBOL_GPL(cpufreq_register_governor);
 
+int cpufreq_set_default_governor(const char *name)
+{
+	struct cpufreq_governor *gov;
+	struct cpufreq_policy *policy;
+	int ret = 0;
+
+	if (!name || cpufreq_disabled())
+		return -EINVAL;
+
+	gov = get_governor(name);
+	if (!gov)
+		return -EINVAL;
+
+	cpus_read_lock();
+	strscpy(default_governor, gov->name, CPUFREQ_NAME_LEN);
+	if (cpufreq_driver && has_target()) {
+		for_each_active_policy(policy) {
+			int err;
+
+			down_write(&policy->rwsem);
+			err = cpufreq_set_policy(policy, gov,
+						 CPUFREQ_POLICY_UNKNOWN);
+			up_write(&policy->rwsem);
+			if (err)
+				ret = err;
+		}
+	}
+	cpus_read_unlock();
+
+	module_put(gov->owner);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(cpufreq_set_default_governor);
+
 void cpufreq_unregister_governor(struct cpufreq_governor *governor)
 {
 	struct cpufreq_policy *policy;

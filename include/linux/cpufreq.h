@@ -626,6 +626,7 @@ module_exit(__governor##_exit)
 
 struct cpufreq_governor *cpufreq_default_governor(void);
 struct cpufreq_governor *cpufreq_fallback_governor(void);
+int cpufreq_set_default_governor(const char *name);
 
 static inline void cpufreq_policy_apply_limits(struct cpufreq_policy *policy)
 {
