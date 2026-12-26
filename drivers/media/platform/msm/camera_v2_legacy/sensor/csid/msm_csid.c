@@ -71,8 +71,12 @@
 #define CSIPHY_2_LANES_MASK                  0x0f00
 #define CSIPHY_3_LANES_MASK                  0xf000
 
+#ifndef TRUE
 #define TRUE   1
+#endif
+#ifndef FALSE
 #define FALSE  0
+#endif
 
 #define MAX_LANE_COUNT 4
 #ifdef CONFIG_MACH_XIAOMI_C3J
